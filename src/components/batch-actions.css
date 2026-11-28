@@ -1,0 +1,73 @@
+.bulk-panel { position: relative; border-bottom: 1px solid var(--border); background: var(--surface); }
+
+/* Selection mode: Custom / All records / Batch */
+.bulk-mode { flex: 0 0 auto; }
+.bulk-mode button { height: 28px; padding: 0 9px; font-size: 12px; gap: 5px; }
+.bulk-mode button svg { flex: 0 0 auto; }
+.bulk-mode-count { padding: 0 5px; border-radius: 999px; background: #e8ecf3; color: var(--muted); font-family: var(--mono); font-size: 10.5px; font-weight: 600; line-height: 16px; }
+.bulk-mode button[aria-pressed="true"] .bulk-mode-count { background: var(--accent); color: #fff; }
+.bulk-mode-note { margin: 0; padding: 0 13px 9px; color: var(--muted); font-size: 11.5px; }
+.bulk-batch-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 0 13px 9px; }
+.bulk-batch-picker label { color: var(--ink-2); font-size: 11.5px; font-weight: 650; white-space: nowrap; }
+.bulk-batch-picker select { min-width: 0; max-width: min(410px, 100%); height: 30px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; cursor: pointer; }
+.bulk-batch-total { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.bulk-save-batch { border-color: var(--accent-line); color: var(--accent-ink); }
+
+.bulk-panel-top { min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 7px 13px; flex-wrap: wrap; }
+.bulk-select-all { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.bulk-checkbox { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: 0 0 auto; }
+.bulk-checkbox:disabled { cursor: not-allowed; opacity: .5; }
+.bulk-scope-count { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; }
+.bulk-count { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-ink); font-size: 12px; white-space: nowrap; }
+.bulk-count strong { font-weight: 700; }
+.bulk-hidden { color: var(--muted); font-weight: 400; }
+.bulk-clear { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.bulk-clear:hover { color: var(--danger); }
+.bulk-panel.has-selection { background: #f6f8ff; }
+
+.bulk-panel-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 13px 10px; flex-wrap: wrap; }
+.bulk-buttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bulk-buttons .btn { height: 30px; padding: 0 9px; font-size: 12px; }
+.bulk-copy, .bulk-copy-names { border-color: #b9c9fa; color: var(--accent-ink); }
+.bulk-status-action { color: var(--ink-2); }
+.bulk-status-action svg { color: var(--ok); }
+.bulk-divider { height: 20px; width: 1px; background: var(--border-strong); margin: 0 2px; }
+.bulk-saving { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+
+.bulk-more { position: relative; }
+.bulk-menu { position: absolute; z-index: 20; top: calc(100% + 5px); right: 0; width: 215px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 28px rgba(16, 24, 40, .15); }
+.bulk-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--ink-2); font-size: 12px; }
+.bulk-menu button:hover:not(:disabled) { background: var(--subtle); color: var(--ink); }
+.bulk-menu button svg { color: var(--muted); flex: 0 0 auto; }
+.bulk-menu .bulk-menu-danger, .bulk-menu .bulk-menu-danger svg { color: var(--danger); }
+.bulk-menu .bulk-menu-danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+.bulk-menu-label { display: block; padding: 5px 8px 2px; color: var(--muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.bulk-menu-rule { display: block; height: 1px; margin: 4px; background: var(--border); }
+
+/* Row selection */
+.bulk-select-cell { width: 42px; padding: 4px 2px 4px 10px !important; }
+.bulk-row-label { display: inline-grid; place-items: center; width: 28px; height: 32px; cursor: pointer; flex: 0 0 auto; }
+.history-row.is-selected:not(.is-complete) > td { background: #f3f6ff; }
+.history-row.is-selected.is-complete > td { background: #e2f5e8; }
+.batch-item.is-selected:not(.is-complete) { background: #f3f6ff; }
+
+@media (max-width: 639px) {
+  /* Long names get their own line instead of squeezing the row controls. */
+  .batch-line { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 26px; gap: 7px; }
+  .batch-line .bulk-row-label { grid-column: 1; grid-row: 1; justify-self: center; margin: 0; }
+  .batch-line .bulk-checkbox { margin: 0; }
+  .batch-line .batch-open { grid-column: 2 / 4; grid-row: 1; }
+  .batch-line .batch-result-name-copy { grid-column: 4; grid-row: 1; }
+  .batch-line .work-status { grid-column: 2; grid-row: 3; }
+  .batch-line .batch-actions { grid-column: 3 / 5; grid-row: 3; justify-self: end; }
+
+  .bulk-panel-top { gap: 7px 10px; padding: 8px 10px; }
+  .bulk-panel-bottom { padding: 0 10px 9px; }
+  .bulk-hidden { white-space: normal; }
+  .bulk-buttons { gap: 5px; }
+  .bulk-buttons .btn { height: 30px; padding: 0 7px; font-size: 11.5px; }
+  .bulk-divider { display: none; }
+  /* Anchor the menu to the panel so it never leaves the screen. */
+  .bulk-more { position: static; }
+  .bulk-menu { top: calc(100% - 2px); right: 10px; left: auto; max-width: calc(100vw - 32px); }
+}

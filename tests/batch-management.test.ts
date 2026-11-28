@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { resolveSelection, selectedCsv, selectedInViewOrder, selectedText, setScopeSelection } from "../src/lib/batch-management";
+import { applyRecordUpdate, renameRecord } from "../src/lib/record-activity";
+import { createDefaultWorkspace, planGeneration } from "../src/lib/local-store";
+import { workspaceApi } from "../src/lib/workspace-api";
+import type { WorkspaceStore, SavedWorkspace } from "../src/db/workspace-store";
+
+function fixture() {
+  const ws = createDefaultWorkspace();
+  ws.queue = Array.from({ length: 4 }, (_, index) => ({ ...ws.queue[0], id: index + 1 }));
+  const plan = planGeneration(ws, ["Ada", "Ben", "Cara"].map((name) => ({ name, date: "2026-11-23", remark: "Photochromic" })))!;
+  ws.history = plan.generations.slice().reverse();
+  return ws;
+}
+
+function memoryStore(): WorkspaceStore {
+  const data = new Map<string, SavedWorkspace>();
+  return { kind: "postgres", peek: async (key) => data.get(key)?.revision ?? null,
+    read: async (key) => structuredClone(data.get(key) ?? null),
+    insert: async (key, value) => { if (data.has(key)) return false; data.set(key, { data: structuredClone(value), revision: 1, updatedAt: "" }); return true; },
+    update: async (key, revision, value) => { const old = data.get(key); if (!old || old.revision !== revision) return false; data.set(key, { data: structuredClone(value), revision: revision + 1, updatedAt: "" }); return true; },
+  };
+}
+
+const call = (store: WorkspaceStore, path: string, method: string, body?: unknown) => workspaceApi(
+  new Request(`https://example.test/api/${path}`, { method, headers: { "Content-Type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), store,
+);
+
+test("selection modes cover all records, the generated batch, or a hand-picked set", () => {
+  assert.deepEqual([...resolveSelection("custom", [1, 2, 3], [4, 5], new Set([2]))], [2]);
+  assert.deepEqual([...resolveSelection("all", [1, 2, 3], [4, 5], new Set([2]))], [1, 2, 3]);
+  assert.deepEqual([...resolveSelection("batch", [1, 2, 3], [4, 5], new Set([2]))], [4, 5]);
+  // An empty batch selects nothing rather than silently falling back to everything.
+  assert.equal(resolveSelection("batch", [1, 2, 3], [], new Set([2])).size, 0);
+  // Stale custom picks cannot leak into the explicit modes.
+  assert.deepEqual([...resolveSelection("all", [1], [9], new Set([9, 99]))], [1]);
+});
+
+test("select all affects only the current scope and selected output follows view order", () => {
+  const all = setScopeSelection(new Set([1]), [2, 3], true);
+  assert.deepEqual([...all], [1, 2, 3]);
+  assert.deepEqual([...setScopeSelection(all, [2, 3], false)], [1]);
+  const ws = fixture();
+  assert.deepEqual(selectedInViewOrder(ws.history, [ws.history[1], ws.history[2]], new Set([1, 2, 3])).map(x => x.name), ["BEN", "ADA", "CARA"]);
+  assert.deepEqual(selectedInViewOrder(ws.history, ws.history, new Set([3, 999])).map(x => x.name), ["CARA"]);
+});
+
+test("copy keeps the exact prompts, separating records, and CSV is spreadsheet-safe", () => {
+  const records = fixture().history.slice(0, 2);
+  assert.equal(selectedText(records, "one"), `${records[0].promptOne}\n\n---\n\n${records[1].promptOne}`);
+  assert.equal(selectedText(records, "two"), `${records[0].promptTwo}\n\n---\n\n${records[1].promptTwo}`);
+  assert.equal(selectedText(records, "names"), "CARA\nBEN");
+  assert.ok(selectedText(records, "both").includes("--- PROMPT 2 ---"));
+  const csv = selectedCsv([{ ...records[0], name: "=2+2", note: 'A "quoted" note,\nsecond line' }]);
+  assert.ok(csv.startsWith("\ufeff"));
+  assert.ok(csv.includes('"\'=2+2"'));
+  assert.ok(csv.includes('"A ""quoted"" note,\nsecond line"'));
+});
+
+test("bulk deletion removes only requested IDs and rejects empty or invalid selections", async () => {
+  const store = memoryStore(), ws = fixture();
+  assert.equal((await call(store, "workspace", "PUT", { ...ws, initial: true })).status, 200);
+  const bad = await call(store, "history", "DELETE", { ids: [] });
+  assert.equal(bad.status, 400);
+  const badIds = await call(store, "history", "DELETE", { ids: [1, "2"] });
+  assert.equal(badIds.status, 400);
+  const deleted = await call(store, "history", "DELETE", { ids: [1, 3, 3, 999] });
+  assert.deepEqual(await deleted.json(), { dbAvailable: true, removed: 2 });
+  const remaining = await (await call(store, "workspace", "GET")).json();
+  assert.deepEqual(remaining.history.map((x: { id: number }) => x.id), [2]);
+  assert.equal(remaining.settings.nextInvoice, ws.settings.nextInvoice);
+  assert.deepEqual(remaining.queue, ws.queue);
+});
+
+test("renaming a record rebuilds both prompts from its own fields", () => {
+  const record = fixture().history[0];
+  assert.equal(record.name, "CARA");
+  const renamed = renameRecord(record, "  dana   west  ")!;
+  assert.equal(renamed.name, "DANA WEST");
+  assert.ok(renamed.promptOne.includes("Buyer: MD AMAN ULLAH to Buyer: DANA WEST"), "prompt 1 rebuilt");
+  assert.ok(renamed.promptTwo.includes("Name: MD AMAN ULLAH to DANA WEST"), "prompt 2 rebuilt");
+  assert.equal(renamed.invoiceNumber, record.invoiceNumber, "invoice stays the same");
+  assert.equal(renamed.date, record.date, "date stays the same");
+  assert.equal(renamed.remark, record.remark, "remark stays the same");
+  assert.deepEqual(renamed.prescription, record.prescription, "eye values stay the same");
+  assert.equal(renameRecord(record, record.name), null, "unchanged name is a no-op");
+  assert.equal(renameRecord(record, "   "), null, "blank name is rejected");
+  // A rename is not a status change, so it must not add an activity entry.
+  const updated = applyRecordUpdate(record, { name: "NEW NAME" }, 1700000000);
+  assert.equal(updated.name, "NEW NAME");
+  assert.deepEqual(updated.activity ?? [], record.activity ?? []);
+  assert.ok(updated.promptOne.includes("NEW NAME"));
+});
+
+test("the shared API saves a rename and rebuilds prompts for every device", async () => {
+  const store = memoryStore(), ws = fixture();
+  await call(store, "workspace", "PUT", { ...ws, initial: true });
+  const id = ws.history[2].id;
+  const response = await call(store, "status", "POST", { updates: [{ id, name: "renamed buyer" }] });
+  assert.equal(response.status, 200);
+  const { history } = await (await call(store, "workspace", "GET")).json();
+  const saved = history.find((x: { id: number }) => x.id === id);
+  assert.equal(saved.name, "RENAMED BUYER", "server normalises to capitals");
+  assert.ok(saved.promptOne.includes("Buyer: MD AMAN ULLAH to Buyer: RENAMED BUYER"));
+  assert.ok(saved.promptTwo.includes("Name: MD AMAN ULLAH to RENAMED BUYER"));
+  assert.ok(!saved.promptOne.includes("Buyer: MD AMAN ULLAH to Buyer: CARA"), "old prompt text is replaced");
+  assert.equal(history.find((x: { id: number }) => x.id !== id).name !== saved.name, true, "other records untouched");
+  for (const bad of [{ name: "" }, { name: "   " }, { name: "x".repeat(201) }]) {
+    assert.equal((await call(store, "status", "POST", { updates: [{ id, ...bad }] })).status, 400, JSON.stringify(bad));
+  }
+});
+
+test("grouped status updates preserve other fields and record activity", async () => {
+  const store = memoryStore(), ws = fixture();
+  await call(store, "workspace", "PUT", { ...ws, initial: true });
+  const response = await call(store, "status", "POST", { updates: [{ id: 1, done: true }, { id: 2, paid: true }] });
+  assert.equal(response.status, 200);
+  const { history } = await (await call(store, "workspace", "GET")).json();
+  assert.equal(history.find((x: { id: number }) => x.id === 1).done, true);
+  assert.equal(history.find((x: { id: number }) => x.id === 2).paid, true);
+  assert.equal(history.find((x: { id: number }) => x.id === 3).done, false);
+  assert.equal(history.find((x: { id: number }) => x.id === 1).activity[0][1], "d");
+});

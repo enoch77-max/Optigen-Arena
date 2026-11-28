@@ -1,0 +1,51 @@
+/* The invoice date is editable; this quiet second line is the record's actual creation date. */
+.invoice-id { display: block; }
+.added-date { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; margin-top: 1px; border: 0; border-radius: 3px; background: none; color: var(--muted); font: 400 10.5px/1.35 var(--sans); white-space: nowrap; }
+.added-date time { font-variant-numeric: tabular-nums; }
+.added-date:hover, .added-date[aria-expanded="true"] { color: var(--accent-strong); }
+.added-date[aria-expanded="true"] svg { transform: rotate(180deg); }
+.history-date-control { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.history-date-trigger { min-width: 0; height: 32px; font-size: 12px; }
+.history-date-trigger > span { overflow: hidden; text-overflow: ellipsis; max-width: 225px; white-space: nowrap; }
+.history-date-trigger svg { flex: 0 0 auto; }
+.history-date-trigger.applied { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-ink); border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.date-filter-clear { display: grid; place-items: center; width: 26px; height: 32px; border: 1px solid var(--accent-line); border-left: 0; border-radius: 0 7px 7px 0; background: var(--accent-soft); color: var(--accent-ink); }
+.date-filter-panel { position: absolute; z-index: 15; top: calc(100% + 6px); right: 0; width: 292px; max-width: calc(100vw - 34px); padding: 12px; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(20,40,60,.13); }
+.date-filter-title, .date-basis, .date-shortcuts, .date-panel-actions, .activity-heading { display: flex; align-items: center; gap: 6px; }
+.date-filter-title { font-size: 13px; font-weight: 650; margin-bottom: 10px; }
+.date-filter-title svg, .activity-heading svg { color: var(--accent); }
+.date-basis { justify-content: space-between; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+.date-basis select { border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--ink); padding: 4px 6px; font: inherit; }
+.date-shortcuts { flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.date-shortcuts .mini { height: 25px; font-size: 11px; }
+.date-mode { margin-bottom: 6px; }
+.date-mode button { height: 24px; font-size: 11.5px; }
+.date-fields { display: grid; gap: 6px; }
+.date-fields.range { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.date-fields label { display: grid; gap: 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.date-fields input { min-width: 0; width: 100%; height: 31px; border: 1px solid var(--border-strong); color: var(--ink); border-radius: 6px; padding: 0 5px; font: 12px var(--sans); }
+.date-error { margin: 5px 0; font-size: 11px; color: var(--danger); }
+.date-panel-actions { justify-content: space-between; margin-top: 10px; }
+.date-panel-actions .btn { height: 28px; font-size: 12px; }
+.history-activity-row > td { padding: 0 12px 8px; }
+.history-activity-row.is-complete > td { background: #eaf8ef; }
+.invoice-activity { max-width: min(490px, calc(100vw - 60px)); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
+.invoice-activity header { display: flex; align-items: center; gap: 7px; }
+.activity-heading { font-size: 12px; font-weight: 650; }
+.activity-limit { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+.invoice-activity header .in-btn { width: 24px; height: 24px; }
+.invoice-activity ul { list-style: none; padding: 0; margin: 4px 0 0; max-height: 200px; overflow: auto; }
+.invoice-activity li, .activity-created { display: flex; gap: 6px; align-items: center; min-height: 24px; font-size: 12px; }
+.activity-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--field); }
+.activity-dot.positive { background: var(--ok); }
+.invoice-activity time { margin-left: auto; color: var(--muted); font: 11px var(--mono); }
+.invoice-activity p, .activity-created { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.activity-created { border-top: 1px solid var(--border); padding-top: 3px; }
+@media (max-width: 639px) {
+  .history-head { position: relative; }
+  .history-date-control { position: static; }
+  .date-filter-panel { inset: calc(100% + 1px) auto auto 8px; }
+  .history-date-trigger > span { max-width: 92px; }
+  .invoice-activity header { flex-wrap: wrap; }
+  .activity-limit { font-size: 10px; }
+}

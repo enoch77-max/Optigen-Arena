@@ -1,0 +1,11 @@
+# Optional: copy to wrangler.toml ONLY if you want to configure bindings in code.
+# If you configure D1 in the Pages dashboard instead, leave this file as .example.
+name = "prompt-gen"
+compatibility_date = "2025-04-01"
+pages_build_output_dir = "out"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "prompt-gen"
+database_id = "YOUR_D1_DATABASE_ID"
