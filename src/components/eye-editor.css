@@ -1,0 +1,82 @@
+/* ---------- Eye values: hidden until "Edit eye values" is switched on ---------- */
+.eyes .eyes-head { min-height: 42px; padding: 4px 8px 4px 10px; gap: 8px; }
+.eyes:not(.is-open) .eyes-head { border-bottom: 0; }
+.eyes-toggle { align-self: center; padding: 5px 6px 5px 0; color: var(--ink-2); font-size: 12.5px; font-weight: 650; white-space: nowrap; }
+.eyes-toggle[aria-checked="true"] { color: var(--accent-ink); }
+.eyes-sample { padding: 1px 6px; border-radius: 5px; background: var(--warn-soft); color: var(--warn); font-size: 10.5px; font-weight: 650; }
+.eyes-list { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; }
+.eyes-list .eye-editor + .eye-editor { border-top: 1px dashed var(--border-strong); }
+.eyes-more { margin: 0; padding: 0 10px 9px; color: var(--warn); font-size: 11.5px; font-weight: 550; }
+
+.eye-editor { padding: 8px 10px 10px; }
+.eye-caption { display: flex; align-items: center; gap: 7px; min-width: 0; margin-bottom: 6px; color: var(--ink-2); font-size: 12px; font-weight: 650; letter-spacing: 0.01em; }
+.eye-caption b { min-width: 18px; padding: 1px 4px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-ink); font-size: 11px; font-weight: 600; text-align: center; }
+.eye-caption span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Label column, then SPH · CYL · AXIS. The value boxes share the free width. */
+.eye-grid { display: grid; grid-template-columns: 32px minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 0.9fr); gap: 5px 6px; align-items: center; }
+.eye-col { padding-left: 3px; color: var(--faint); font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; }
+.eye-side { color: var(--ink-2); font: 700 12.5px var(--mono); white-space: nowrap; }
+.eye-cell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 34px;
+  border: 1px solid var(--field);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.eye-cell:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.eye-cell.is-invalid { border-color: var(--danger); background: var(--danger-soft); }
+.eye-cell.is-invalid:focus-within { box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.14); }
+.eye-cell input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 600 13.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.eye-cell input:focus-visible { outline: none; }
+.eye-cell input:disabled { color: var(--muted); }
+.eye-sign {
+  display: none;
+  flex: 0 0 26px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--ink-2);
+  font: 700 14px var(--mono);
+}
+.eye-sign:active:not(:disabled) { background: var(--accent-soft); color: var(--accent-ink); }
+.eye-status { grid-column: span 2; justify-self: end; max-width: 100%; overflow: hidden; color: var(--faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.eye-state.saving { color: var(--accent-strong); }
+.eye-state.saved { color: var(--ok); font-weight: 600; }
+.eye-state.error { color: var(--danger); font-weight: 600; }
+.eye-error { margin: 7px 0 0; color: var(--danger); font-size: 11.5px; line-height: 1.45; }
+
+/* Touch: a ± key for the sign, taller targets, and 16px text so iOS does not zoom into the box. */
+@media (pointer: coarse) {
+  .eye-sign { display: inline-grid; place-items: center; flex-basis: 25px; }
+  .eye-editor { padding: 8px 8px 10px; }
+  .eye-grid { grid-template-columns: 25px minmax(0, 1fr) minmax(0, 1fr) 48px; gap: 6px 5px; }
+  .eye-cell { height: 40px; }
+  .eye-cell input { padding: 0 5px; font-size: 16px; letter-spacing: 0; }
+}
+/* Very narrow phones: give every spare pixel to the values. */
+@media (pointer: coarse) and (max-width: 350px) {
+  .eye-sign { flex-basis: 22px; }
+  .eye-editor { padding: 8px 6px 10px; }
+  .eye-grid { grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) 46px; gap: 6px 4px; }
+  .eye-cell input { padding: 0 4px; }
+}
+@media (prefers-reduced-motion: reduce) { .eye-cell { transition: none; } }

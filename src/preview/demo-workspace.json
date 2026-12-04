@@ -1,0 +1,277 @@
+{
+  "settings": {
+    "date": "2026-11-23",
+    "nextInvoice": 3785,
+    "remark": "Photochromic",
+    "remarkPresets": [
+      "Photochromic",
+      "Blue cut",
+      "Blue cut + Photochromic"
+    ],
+    "tagLibrary": [
+      {
+        "name": "VIP",
+        "hue": 220
+      },
+      {
+        "name": "Blue cut",
+        "hue": 196
+      },
+      {
+        "name": "Rush",
+        "hue": 28
+      }
+    ]
+  },
+  "queue": [
+    {
+      "id": 92001,
+      "isSample": false,
+      "prescription": {
+        "right": {
+          "sph": "-0.75",
+          "cyl": "+0.25",
+          "axis": "115"
+        },
+        "left": {
+          "sph": "-1.00",
+          "cyl": "+0.50",
+          "axis": "110"
+        },
+        "pd": "62.5"
+      }
+    },
+    {
+      "id": 92002,
+      "isSample": false,
+      "prescription": {
+        "right": {
+          "sph": "-1.25",
+          "cyl": "-0.50",
+          "axis": "180"
+        },
+        "left": {
+          "sph": "-1.50",
+          "cyl": "-0.25",
+          "axis": "170"
+        },
+        "pd": "63"
+      }
+    },
+    {
+      "id": 92003,
+      "isSample": false,
+      "prescription": {
+        "right": {
+          "sph": "+0.50",
+          "cyl": "-0.75",
+          "axis": "90"
+        },
+        "left": {
+          "sph": "+0.75",
+          "cyl": "-0.50",
+          "axis": "85"
+        },
+        "pd": "61"
+      }
+    },
+    {
+      "id": 92004,
+      "isSample": false,
+      "prescription": {
+        "right": {
+          "sph": "-2.00",
+          "cyl": "-1.00",
+          "axis": "10"
+        },
+        "left": {
+          "sph": "-2.25",
+          "cyl": "-0.75",
+          "axis": "165"
+        },
+        "pd": "64"
+      }
+    },
+    {
+      "id": 92005,
+      "isSample": false,
+      "prescription": {
+        "right": {
+          "sph": "-0.50",
+          "cyl": "+0.25",
+          "axis": "75"
+        },
+        "left": {
+          "sph": "-0.75",
+          "cyl": "+0.25",
+          "axis": "100"
+        },
+        "pd": "60.5"
+      }
+    }
+  ],
+  "history": [
+    {
+      "id": 91001,
+      "invoiceNumber": 3780,
+      "name": "BILLAL HOSSAIN",
+      "date": "2026-11-23",
+      "remark": "Photochromic",
+      "prescription": {
+        "right": {
+          "sph": "-0.75",
+          "cyl": "+0.25",
+          "axis": "115"
+        },
+        "left": {
+          "sph": "-1.00",
+          "cyl": "+0.50",
+          "axis": "110"
+        },
+        "pd": "62.5"
+      },
+      "promptOne": "Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: BILLAL HOSSAIN\n\n2578 to 3780\n131120262578 to 231120263780\n\nchange the date next to Invoice Date : 23/11/2026\n\nChange all the \"300\" values into \"180\" in rate price, taxable amount and total section. Change all the \"200\" values into \"300\" in rate price, taxable amount and total section. And change all \"500\" values into \"480\". Also change \"Five Hundred SAR\" to \"Four Hundred Eighty SAR\".\n\nand change the bottom R and L section of optical value.\n\n.            SPH       CYL     AXIS\n\nR/E         -0.75     +0.25    115\nL/E         -1.00     +0.50    110\n\nplease keep the aspect ratio of the image exact same.",
+      "promptTwo": "Keep the hand writing style, color contrast, image aspect ratio writing positive and style as is like as realistic as possible change only these (keep the negative values as negative matching the same position of \"-\" and maintain the value of \".\") :\n\nName: MD AMAN ULLAH to BILLAL HOSSAIN\nKeep all letters of the name in capital letters.\n\n.            SPH       CYL     AXIS\n\nR/E         -0.75     +0.25    115\nL/E         -1.00     +0.50    110\nP.D         62.5\n\nDate : 23-11-26\n\nkeep it realistic and quality a bit low quality. Keep the hand written remark and optometrist.\nMake the remark \"Photochromic\"",
+      "createdAt": "2026-12-04T02:31:55.245Z",
+      "done": false,
+      "paid": false,
+      "note": "",
+      "tags": [
+        "VIP"
+      ],
+      "activity": []
+    },
+    {
+      "id": 91002,
+      "invoiceNumber": 3781,
+      "name": "SHANEL FERNANDEZ",
+      "date": "2026-11-23",
+      "remark": "Blue cut",
+      "prescription": {
+        "right": {
+          "sph": "-1.25",
+          "cyl": "-0.50",
+          "axis": "180"
+        },
+        "left": {
+          "sph": "-1.50",
+          "cyl": "-0.25",
+          "axis": "170"
+        },
+        "pd": "63"
+      },
+      "promptOne": "Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: SHANEL FERNANDEZ\n\n2578 to 3781\n131120262578 to 231120263781\n\nchange the date next to Invoice Date : 23/11/2026\n\nChange all the \"300\" values into \"110\" in rate price, taxable amount and total section. Change all the \"200\" values into \"330\" in rate price, taxable amount and total section. And change all \"500\" values into \"440\". Also change \"Five Hundred SAR\" to \"Four Hundred Forty SAR\".\n\nand change the bottom R and L section of optical value.\n\n.            SPH       CYL     AXIS\n\nR/E         -1.25     -0.50    180\nL/E         -1.50     -0.25    170\n\nplease keep the aspect ratio of the image exact same.",
+      "promptTwo": "Keep the hand writing style, color contrast, image aspect ratio writing positive and style as is like as realistic as possible change only these (keep the negative values as negative matching the same position of \"-\" and maintain the value of \".\") :\n\nName: MD AMAN ULLAH to SHANEL FERNANDEZ\nKeep all letters of the name in capital letters.\n\n.            SPH       CYL     AXIS\n\nR/E         -1.25     -0.50    180\nL/E         -1.50     -0.25    170\nP.D         63\n\nDate : 23-11-26\n\nkeep it realistic and quality a bit low quality. Keep the hand written remark and optometrist.\nMake the remark \"Blue cut\"",
+      "createdAt": "2026-12-03T20:31:55.245Z",
+      "done": true,
+      "paid": false,
+      "note": "Collect on Friday",
+      "tags": [
+        "Blue cut"
+      ],
+      "activity": [
+        [
+          1796365915,
+          "d"
+        ]
+      ]
+    },
+    {
+      "id": 91003,
+      "invoiceNumber": 3782,
+      "name": "MD AMAN ULLAH",
+      "date": "2026-11-23",
+      "remark": "Blue cut + Photochromic",
+      "prescription": {
+        "right": {
+          "sph": "+0.50",
+          "cyl": "-0.75",
+          "axis": "90"
+        },
+        "left": {
+          "sph": "+0.75",
+          "cyl": "-0.50",
+          "axis": "85"
+        },
+        "pd": "61"
+      },
+      "promptOne": "Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: MD AMAN ULLAH\n\n2578 to 3782\n131120262578 to 231120263782\n\nchange the date next to Invoice Date : 23/11/2026\n\nChange all the \"300\" values into \"220\" in rate price, taxable amount and total section. Change all the \"200\" values into \"320\" in rate price, taxable amount and total section. And change all \"500\" values into \"540\". Also change \"Five Hundred SAR\" to \"Five Hundred Forty SAR\".\n\nand change the bottom R and L section of optical value.\n\n.            SPH       CYL     AXIS\n\nR/E         +0.50     -0.75    90\nL/E         +0.75     -0.50    85\n\nplease keep the aspect ratio of the image exact same.",
+      "promptTwo": "Keep the hand writing style, color contrast, image aspect ratio writing positive and style as is like as realistic as possible change only these (keep the negative values as negative matching the same position of \"-\" and maintain the value of \".\") :\n\nName: MD AMAN ULLAH to MD AMAN ULLAH\nKeep all letters of the name in capital letters.\n\n.            SPH       CYL     AXIS\n\nR/E         +0.50     -0.75    90\nL/E         +0.75     -0.50    85\nP.D         61\n\nDate : 23-11-26\n\nkeep it realistic and quality a bit low quality. Keep the hand written remark and optometrist.\nMake the remark \"Blue cut + Photochromic\"",
+      "createdAt": "2026-12-03T14:31:55.245Z",
+      "done": false,
+      "paid": true,
+      "note": "",
+      "activity": []
+    },
+    {
+      "id": 91004,
+      "invoiceNumber": 3783,
+      "name": "PRIYA RAMESH",
+      "date": "2026-11-23",
+      "remark": "Photochromic",
+      "prescription": {
+        "right": {
+          "sph": "-2.00",
+          "cyl": "-1.00",
+          "axis": "10"
+        },
+        "left": {
+          "sph": "-2.25",
+          "cyl": "-0.75",
+          "axis": "165"
+        },
+        "pd": "64"
+      },
+      "promptOne": "Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: PRIYA RAMESH\n\n2578 to 3783\n131120262578 to 231120263783\n\nchange the date next to Invoice Date : 23/11/2026\n\nChange all the \"300\" values into \"160\" in rate price, taxable amount and total section. Change all the \"200\" values into \"300\" in rate price, taxable amount and total section. And change all \"500\" values into \"460\". Also change \"Five Hundred SAR\" to \"Four Hundred Sixty SAR\".\n\nand change the bottom R and L section of optical value.\n\n.            SPH       CYL     AXIS\n\nR/E         -2.00     -1.00    10\nL/E         -2.25     -0.75    165\n\nplease keep the aspect ratio of the image exact same.",
+      "promptTwo": "Keep the hand writing style, color contrast, image aspect ratio writing positive and style as is like as realistic as possible change only these (keep the negative values as negative matching the same position of \"-\" and maintain the value of \".\") :\n\nName: MD AMAN ULLAH to PRIYA RAMESH\nKeep all letters of the name in capital letters.\n\n.            SPH       CYL     AXIS\n\nR/E         -2.00     -1.00    10\nL/E         -2.25     -0.75    165\nP.D         64\n\nDate : 23-11-26\n\nkeep it realistic and quality a bit low quality. Keep the hand written remark and optometrist.\nMake the remark \"Photochromic\"",
+      "createdAt": "2026-12-03T08:31:55.245Z",
+      "done": true,
+      "paid": true,
+      "note": "Deliver by 30 Nov",
+      "tags": [
+        "Rush"
+      ],
+      "activity": [
+        [
+          1796358715,
+          "d"
+        ]
+      ]
+    },
+    {
+      "id": 91005,
+      "invoiceNumber": 3784,
+      "name": "ARJUN DESAI",
+      "date": "2026-11-23",
+      "remark": "Blue cut",
+      "prescription": {
+        "right": {
+          "sph": "-0.50",
+          "cyl": "+0.25",
+          "axis": "75"
+        },
+        "left": {
+          "sph": "-0.75",
+          "cyl": "+0.25",
+          "axis": "100"
+        },
+        "pd": "60.5"
+      },
+      "promptOne": "Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: ARJUN DESAI\n\n2578 to 3784\n131120262578 to 231120263784\n\nchange the date next to Invoice Date : 23/11/2026\n\nChange all the \"300\" values into \"190\" in rate price, taxable amount and total section. Change all the \"200\" values into \"360\" in rate price, taxable amount and total section. And change all \"500\" values into \"550\". Also change \"Five Hundred SAR\" to \"Five Hundred Fifty SAR\".\n\nand change the bottom R and L section of optical value.\n\n.            SPH       CYL     AXIS\n\nR/E         -0.50     +0.25    75\nL/E         -0.75     +0.25    100\n\nplease keep the aspect ratio of the image exact same.",
+      "promptTwo": "Keep the hand writing style, color contrast, image aspect ratio writing positive and style as is like as realistic as possible change only these (keep the negative values as negative matching the same position of \"-\" and maintain the value of \".\") :\n\nName: MD AMAN ULLAH to ARJUN DESAI\nKeep all letters of the name in capital letters.\n\n.            SPH       CYL     AXIS\n\nR/E         -0.50     +0.25    75\nL/E         -0.75     +0.25    100\nP.D         60.5\n\nDate : 23-11-26\n\nkeep it realistic and quality a bit low quality. Keep the hand written remark and optometrist.\nMake the remark \"Blue cut\"",
+      "createdAt": "2026-12-03T02:31:55.245Z",
+      "done": false,
+      "paid": false,
+      "note": "",
+      "tags": [
+        "VIP"
+      ],
+      "activity": []
+    }
+  ],
+  "drafts": {
+    "singleName": "",
+    "batchText": "",
+    "importText": ""
+  }
+}

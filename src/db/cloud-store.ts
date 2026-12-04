@@ -160,7 +160,8 @@ export function cloudStore(binding: D1Database): WorkspaceStore {
           const id = `h:${patch.id}`;
           const item = current.get(id)!;
           const next = applyRecordUpdate(item, patch, timestamp);
-          records.push({ id: next.id, name: next.name, done: !!next.done, paid: !!next.paid, note: next.note ?? "", activity: next.activity });
+          records.push({ id: next.id, name: next.name, done: !!next.done, paid: !!next.paid, aiGenerated: !!next.aiGenerated,
+            archived: !!next.archived, archivedAt: next.archivedAt ?? "", note: next.note ?? "", activity: next.activity });
           if (item !== next) edits.set(id, JSON.stringify(next));
         }
         const baseRevision = metadata[0].revision;

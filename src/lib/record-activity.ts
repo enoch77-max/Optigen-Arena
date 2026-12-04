@@ -8,13 +8,17 @@ export const ACTIVITY_LABELS = {
   r: "Reopened",
   p: "Marked paid",
   u: "Marked unpaid",
+  a: "Archived",
+  t: "Restored from archive",
+  g: "AI prompt used",
+  x: "AI prompt use cleared",
 } as const;
 export type ActivityEntry = [timestamp: number, action: keyof typeof ACTIVITY_LABELS];
-export type RecordUpdate = { id: number; done?: boolean; paid?: boolean; note?: string; name?: string };
+export type RecordUpdate = { id: number; done?: boolean; paid?: boolean; aiGenerated?: boolean; archived?: boolean; note?: string; name?: string };
 export type RecordReceipt = {
   baseRevision: number;
   revision: number;
-  records: Array<{ id: number; name: string; done: boolean; paid: boolean; note: string; activity?: ActivityEntry[] }>;
+  records: Array<{ id: number; name: string; done: boolean; paid: boolean; aiGenerated: boolean; archived: boolean; archivedAt: string; note: string; activity?: ActivityEntry[] }>;
 };
 
 /**
@@ -45,15 +49,31 @@ export function readActivity(raw: unknown): ActivityEntry[] | undefined {
  * duplicate log entries. A name change rebuilds both prompts.
  */
 export function applyRecordUpdate(item: Generation, patch: Omit<RecordUpdate, "id">, timestamp: number): Generation {
+  const wasDone = item.done === true;
+  const wasAiGenerated = item.aiGenerated === true;
+  const isDone = patch.done ?? wasDone;
+  // `aiGenerated` is only the DIRECT flag: the user clicked the AI button (or used
+  // "Mark AI used"). Done merely *displays* AI-used while it lasts; it never stores
+  // the flag, so reopening a record that was never directly AI-marked goes back to
+  // unselected. The flag can only change while the record is not Done.
+  const aiPatch = isDone ? undefined : patch.aiGenerated;
+  const isAiGenerated = aiPatch ?? wasAiGenerated;
   const events: ActivityEntry[] = [];
-  if (patch.done !== undefined && patch.done !== (item.done === true)) events.push([timestamp, patch.done ? "d" : "r"]);
+  if (isDone !== wasDone) events.push([timestamp, isDone ? "d" : "r"]);
   if (patch.paid !== undefined && patch.paid !== (item.paid === true)) events.push([timestamp, patch.paid ? "p" : "u"]);
+  if (aiPatch !== undefined && aiPatch !== wasAiGenerated) events.push([timestamp, aiPatch ? "g" : "x"]);
+  if (patch.archived !== undefined && patch.archived !== (item.archived === true)) events.push([timestamp, patch.archived ? "a" : "t"]);
   const renamed = patch.name !== undefined ? renameRecord(item, patch.name) : null;
   const noteChanged = patch.note !== undefined && patch.note !== (item.note ?? "");
   if (!events.length && !renamed && !noteChanged) return item;
   const next = renamed ?? { ...item };
-  if (patch.done !== undefined) next.done = patch.done;
+  next.done = isDone;
+  if (aiPatch !== undefined) next.aiGenerated = isAiGenerated;
   if (patch.paid !== undefined) next.paid = patch.paid;
+  if (patch.archived !== undefined && patch.archived !== (item.archived === true)) {
+    next.archived = patch.archived;
+    next.archivedAt = patch.archived ? new Date(timestamp * 1000).toISOString() : "";
+  }
   if (noteChanged) next.note = patch.note;
   if (events.length) next.activity = [...(next.activity ?? []), ...events].slice(-ACTIVITY_LIMIT);
   return next;

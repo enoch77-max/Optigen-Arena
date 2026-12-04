@@ -1,11 +1,22 @@
 .bulk-panel { position: relative; border-bottom: 1px solid var(--border); background: var(--surface); }
 
-/* Selection mode: Custom / All records / Batch */
+/* History views only filter records; checkboxes control the actual selection. */
 .bulk-mode { flex: 0 0 auto; }
 .bulk-mode button { height: 28px; padding: 0 9px; font-size: 12px; gap: 5px; }
 .bulk-mode button svg { flex: 0 0 auto; }
 .bulk-mode-count { padding: 0 5px; border-radius: 999px; background: #e8ecf3; color: var(--muted); font-family: var(--mono); font-size: 10.5px; font-weight: 600; line-height: 16px; }
 .bulk-mode button[aria-pressed="true"] .bulk-mode-count { background: var(--accent); color: #fff; }
+.bulk-mode button[aria-pressed="true"]:last-child { color: var(--accent-ink); }
+/* Archive is hidden from History by default, so its controls are called out in red. */
+.bulk-mode button.bulk-mode-archive { color: var(--danger); }
+.bulk-mode button.bulk-mode-archive svg { color: var(--danger); }
+.bulk-mode button.bulk-mode-archive .bulk-mode-count { background: var(--danger-soft); color: var(--danger); }
+.bulk-mode button.bulk-mode-archive[aria-pressed="true"] { background: var(--danger-soft); color: var(--danger); }
+.bulk-mode button.bulk-mode-archive[aria-pressed="true"] .bulk-mode-count { background: var(--danger); color: #fff; }
+/* Higher specificity than the base .bulk-icon rule below, so red actually wins. */
+.bulk-icon.bulk-icon-danger { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-line); }
+.bulk-icon.bulk-icon-danger:hover:not(:disabled) { background: #fbe6e4; border-color: var(--danger); color: var(--danger); }
+.bulk-icon.bulk-icon-danger:disabled { opacity: 0.55; }
 .bulk-mode-note { margin: 0; padding: 0 13px 9px; color: var(--muted); font-size: 11.5px; }
 .bulk-batch-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 0 13px 9px; }
 .bulk-batch-picker label { color: var(--ink-2); font-size: 11.5px; font-weight: 650; white-space: nowrap; }
@@ -18,24 +29,33 @@
 .bulk-checkbox { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: 0 0 auto; }
 .bulk-checkbox:disabled { cursor: not-allowed; opacity: .5; }
 .bulk-scope-count { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; }
-.bulk-count { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-ink); font-size: 12px; white-space: nowrap; }
-.bulk-count strong { font-weight: 700; }
-.bulk-hidden { color: var(--muted); font-weight: 400; }
-.bulk-clear { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
-.bulk-clear:hover { color: var(--danger); }
-.bulk-panel.has-selection { background: #f6f8ff; }
+.bulk-panel.has-selection { background: #fbfcff; }
 
-.bulk-panel-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 13px 10px; flex-wrap: wrap; }
-.bulk-buttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.bulk-buttons .btn { height: 30px; padding: 0 9px; font-size: 12px; }
-.bulk-copy, .bulk-copy-names { border-color: #b9c9fa; color: var(--accent-ink); }
-.bulk-status-action { color: var(--ink-2); }
-.bulk-status-action svg { color: var(--ok); }
-.bulk-divider { height: 20px; width: 1px; background: var(--border-strong); margin: 0 2px; }
-.bulk-saving { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+/* A single compact action bar; the spinner reserves its space while a save is in flight. */
+.bulk-panel-bottom { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 13px 9px; }
+.bulk-summary { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--accent-ink); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.bulk-summary-count strong { font-family: var(--mono); font-weight: 700; }
+.bulk-hidden { overflow: hidden; color: var(--muted); font-weight: 400; text-overflow: ellipsis; }
+.bulk-summary-clear { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
+.bulk-summary-clear:hover { background: var(--danger-soft); color: var(--danger); }
+.bulk-saving-indicator { display: grid; place-items: center; flex: 0 0 14px; width: 14px; height: 16px; color: var(--accent); visibility: hidden; pointer-events: none; }
+.bulk-saving-indicator:not([aria-hidden="true"]) { visibility: visible; }
+.bulk-controls { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.bulk-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 1px; flex: 0 0 34px; width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink-2); transition: background 0.14s, border-color 0.14s, color 0.14s; }
+.bulk-icon:hover:not(:disabled), .bulk-icon.is-open { background: var(--accent-soft); color: var(--accent-ink); }
+.bulk-icon:focus-visible, .bulk-summary-clear:focus-visible { outline-offset: 1px; }
+.bulk-icon-tag { color: var(--accent); background: var(--accent-soft); }
+.bulk-copy-number { font: 700 10px var(--mono); }
+.bulk-icon.is-copied, .bulk-status-action.is-on { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
+.bulk-status-action.is-mixed { border: 1px dashed var(--ok); color: var(--ok); }
+.bulk-ai-action { color: #6d3fd4; }
+.bulk-ai-action.is-on { background: #f1eaff; border-color: #cdbcf7; color: #5b34b3; }
+.bulk-ai-action.is-mixed { border-color: #8b67de; color: #6d3fd4; }
+.bulk-divider { height: 20px; width: 1px; flex: 0 0 1px; background: var(--border); margin: 0 2px; }
 
-.bulk-more { position: relative; }
-.bulk-menu { position: absolute; z-index: 20; top: calc(100% + 5px); right: 0; width: 215px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 28px rgba(16, 24, 40, .15); }
+.bulk-more { position: relative; flex: 0 0 34px; }
+.bulk-more > .bulk-icon { width: 100%; }
+.bulk-menu { position: absolute; z-index: 20; top: calc(100% + 5px); right: 0; width: 235px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 28px rgba(16, 24, 40, .15); }
 .bulk-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border-radius: 6px; text-align: left; color: var(--ink-2); font-size: 12px; }
 .bulk-menu button:hover:not(:disabled) { background: var(--subtle); color: var(--ink); }
 .bulk-menu button svg { color: var(--muted); flex: 0 0 auto; }
@@ -43,6 +63,7 @@
 .bulk-menu .bulk-menu-danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
 .bulk-menu-label { display: block; padding: 5px 8px 2px; color: var(--muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .bulk-menu-rule { display: block; height: 1px; margin: 4px; background: var(--border); }
+.bulk-menu .bulk-menu-copy-names { display: none; }
 
 /* Row selection */
 .bulk-select-cell { width: 42px; padding: 4px 2px 4px 10px !important; }
@@ -60,14 +81,94 @@
   .batch-line .batch-result-name-copy { grid-column: 4; grid-row: 1; }
   .batch-line .work-status { grid-column: 2; grid-row: 3; }
   .batch-line .batch-actions { grid-column: 3 / 5; grid-row: 3; justify-self: end; }
+  .batch-line .work-status .state-chip { width: 34px; min-width: 34px; height: 32px; justify-content: center; padding: 0; }
+  .batch-line .work-status .state-chip span { display: none; }
 
-  .bulk-panel-top { gap: 7px 10px; padding: 8px 10px; }
-  .bulk-panel-bottom { padding: 0 10px 9px; }
-  .bulk-hidden { white-space: normal; }
-  .bulk-buttons { gap: 5px; }
-  .bulk-buttons .btn { height: 30px; padding: 0 7px; font-size: 11.5px; }
-  .bulk-divider { display: none; }
-  /* Anchor the menu to the panel so it never leaves the screen. */
-  .bulk-more { position: static; }
-  .bulk-menu { top: calc(100% - 2px); right: 10px; left: auto; max-width: calc(100vw - 32px); }
+  .bulk-panel-top { gap: 8px 10px; padding: 8px 11px; }
+  .bulk-mode { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bulk-mode button { justify-content: center; padding: 0 4px; gap: 3px; font-size: 11.5px; }
+  .bulk-mode button svg { width: 12px; }
+  .bulk-panel-bottom { padding: 2px 11px 8px; }
+  .bulk-menu { top: calc(100% + 5px); right: 0; left: auto; max-width: calc(100vw - 32px); }
 }
+
+/* An appearing selection bar cannot push the rows being drag-selected. */
+@media (min-width: 1024px) {
+  .history-card > .bulk-panel.has-selection .bulk-panel-bottom {
+    position: absolute;
+    z-index: 2;
+    top: 7px;
+    right: 13px;
+    padding: 0;
+  }
+}
+@media (min-width: 1200px) {
+  .batch-card > .bulk-panel.has-selection .bulk-panel-bottom {
+    position: absolute;
+    z-index: 2;
+    top: 7px;
+    right: 13px;
+    padding: 0;
+  }
+}
+@media (min-width: 800px) and (max-width: 1023px) {
+  .history-card > .bulk-panel.has-selection .bulk-panel-bottom {
+    position: fixed;
+    z-index: 29;
+    right: 12px;
+    bottom: 12px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.97);
+    box-shadow: 0 6px 24px rgba(16, 24, 40, 0.14);
+  }
+  .history-card:has(.bulk-panel.has-selection) .hist-list { padding-bottom: 52px; }
+}
+@media (min-width: 800px) and (max-width: 1199px) {
+  .batch-card > .bulk-panel.has-selection .bulk-panel-bottom {
+    position: fixed;
+    z-index: 29;
+    right: 12px;
+    bottom: 12px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.97);
+    box-shadow: 0 6px 24px rgba(16, 24, 40, 0.14);
+  }
+  .batch-card:has(.bulk-panel.has-selection) .batch-list { padding-bottom: 52px; }
+}
+
+/* On phones, keep the compact action bar thumb-reachable above the bottom tabs. */
+@media (max-width: 799px) {
+  .history-card > .bulk-panel.has-selection .bulk-panel-bottom,
+  .batch-card > .bulk-panel.has-selection .bulk-panel-bottom {
+    position: fixed;
+    z-index: 29;
+    left: 8px;
+    right: 8px;
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    padding: 7px 8px 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.97);
+    box-shadow: 0 6px 24px rgba(16, 24, 40, 0.14);
+    backdrop-filter: saturate(150%) blur(10px);
+  }
+  .bulk-panel-bottom { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+  .bulk-summary { min-height: 25px; padding: 0 2px; }
+  .bulk-summary-clear { margin-left: auto; }
+  .bulk-controls { display: flex; width: 100%; justify-content: space-between; gap: 2px; }
+  .bulk-controls > .bulk-icon, .bulk-controls > .bulk-more { flex: 1 1 0; min-width: 0; max-width: 44px; }
+  .bulk-icon { width: 100%; height: 40px; }
+  .bulk-divider { margin: 0 1px; }
+  .history-card:has(.bulk-panel.has-selection) .hist-list,
+  .batch-card:has(.bulk-panel.has-selection) .batch-list { padding-bottom: 88px; }
+  .bulk-more .bulk-menu { top: auto; bottom: calc(100% + 5px); right: 0; max-width: calc(100vw - 34px); }
+}
+@media (max-width: 480px) {
+  .bulk-controls > .bulk-copy-names { display: none; }
+  .bulk-menu .bulk-menu-copy-names { display: flex; }
+}
+@media (prefers-reduced-motion: reduce) { .bulk-icon { transition: none; } }

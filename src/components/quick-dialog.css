@@ -1,0 +1,66 @@
+/* ---------- Generate window (opened from History) ---------- */
+.quick-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50; /* above menus and the tab bar, below toasts */
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: min(9vh, 84px) 16px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(16, 24, 40, 0.42);
+  backdrop-filter: blur(2px);
+  animation: quick-fade 0.14s ease-out;
+}
+.quick-panel {
+  width: min(100%, 408px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 24px 60px -12px rgba(16, 24, 40, 0.38), 0 2px 8px rgba(16, 24, 40, 0.08);
+  animation: quick-rise 0.16s ease-out;
+}
+@keyframes quick-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes quick-rise { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+
+.quick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 9px 9px 16px; border-bottom: 1px solid var(--border); }
+.quick-head h2 { margin: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.quick-head h2 svg { color: var(--accent); }
+.quick-close { width: 32px; height: 32px; }
+.quick-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; }
+
+/* The same form as the Generate tab, without its own card frame and a little tighter. */
+.quick-body .controls { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.quick-body .fields { gap: 11px; }
+.quick-body .names-input { min-height: 96px; max-height: 190px; }
+.quick-body .go { height: 44px; }
+
+/* What was just generated, with both prompts one tap away. */
+.quick-result {
+  display: grid;
+  gap: 7px;
+  padding: 8px 9px 9px 11px;
+  border: 1px solid var(--ok-line);
+  border-radius: 11px;
+  background: var(--ok-soft);
+  animation: quick-rise 0.16s ease-out;
+}
+.quick-result-name { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ok); font-size: 13px; font-weight: 650; }
+.quick-result-name svg { flex: 0 0 auto; }
+.quick-result-name span { min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.quick-result-actions { display: flex; align-items: center; gap: 6px; }
+.quick-result .copy-btn { flex: 1 1 0; justify-content: center; height: 32px; }
+.quick-undo { width: 32px; height: 32px; }
+
+/* The button that opens it, in the top bar while History is showing. */
+.quick-trigger { height: 34px; padding: 0 12px 0 10px; }
+
+@media (max-width: 639px) {
+  .quick-overlay { padding: 8px 8px 24px; }
+  .quick-panel { width: 100%; }
+  .quick-body { padding: 12px 12px 14px; }
+  .quick-trigger { width: 38px; padding: 0; }
+  .quick-trigger span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .quick-overlay, .quick-panel, .quick-result { animation: none; } }

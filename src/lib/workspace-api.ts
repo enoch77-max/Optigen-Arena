@@ -177,6 +177,14 @@ export async function workspaceApi(request: Request, store: WorkspaceStore | nul
           if (typeof row.paid !== "boolean") return json({ error: "Invalid paid state." }, 400);
           patch.paid = row.paid;
         }
+        if (row.aiGenerated !== undefined) {
+          if (typeof row.aiGenerated !== "boolean") return json({ error: "Invalid AI generated state." }, 400);
+          patch.aiGenerated = row.aiGenerated;
+        }
+        if (row.archived !== undefined) {
+          if (typeof row.archived !== "boolean") return json({ error: "Invalid archive state." }, 400);
+          patch.archived = row.archived;
+        }
         if (row.note !== undefined) {
           if (typeof row.note !== "string" || row.note.length > 800) return json({ error: "Notes must be 800 characters or fewer." }, 400);
           patch.note = row.note.trim();

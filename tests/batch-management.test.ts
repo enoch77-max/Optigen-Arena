@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveSelection, selectedCsv, selectedInViewOrder, selectedText, setScopeSelection } from "../src/lib/batch-management";
+import { resolveSelection, selectedCsv, selectedInViewOrder, selectedText, selectRange, selectionRange, setScopeSelection } from "../src/lib/batch-management";
 import { applyRecordUpdate, renameRecord } from "../src/lib/record-activity";
 import { createDefaultWorkspace, planGeneration } from "../src/lib/local-store";
 import { workspaceApi } from "../src/lib/workspace-api";
@@ -44,6 +44,17 @@ test("select all affects only the current scope and selected output follows view
   const ws = fixture();
   assert.deepEqual(selectedInViewOrder(ws.history, [ws.history[1], ws.history[2]], new Set([1, 2, 3])).map(x => x.name), ["BEN", "ADA", "CARA"]);
   assert.deepEqual(selectedInViewOrder(ws.history, ws.history, new Set([3, 999])).map(x => x.name), ["CARA"]);
+});
+
+test("Shift-click and drag use the displayed order without including hidden records", () => {
+  const displayed = [5, 9, 2, 8, 4];
+  assert.deepEqual(selectionRange(displayed, 9, 8), [9, 2, 8]);
+  assert.deepEqual(selectionRange(displayed, 8, 9), [9, 2, 8]);
+  assert.deepEqual(selectionRange(displayed, 99, 8), [8], "a filtered-out anchor falls back to the target");
+  assert.deepEqual(selectionRange(displayed, 9, 99), [], "hidden target is never selected");
+  assert.deepEqual([...selectRange(new Set([5]), displayed, 9, 8)], [5, 9, 2, 8], "Shift-click preserves earlier choices");
+  assert.deepEqual([...selectRange(new Set([5]), displayed, 9, 8, false)], [9, 2, 8], "plain drag replaces earlier choices");
+  assert.deepEqual([...selectRange(new Set([5]), displayed, 8, 4)], [5, 8, 4], "Ctrl/Cmd-drag adds a range");
 });
 
 test("copy keeps the exact prompts, separating records, and CSV is spreadsheet-safe", () => {

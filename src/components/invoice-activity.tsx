@@ -20,7 +20,7 @@ export function InvoiceActivity({ item, close }: { item: Generation; close: () =
       <span className="activity-limit">Latest {ACTIVITY_LIMIT} changes · local time</span>
       <button type="button" className="in-btn" onClick={close} aria-label="Close activity log"><X size={14} /></button></header>
     {activity.length > 0 ? <ul>{activity.slice().reverse().map(([seconds, action], i) =>
-      <li key={`${seconds}-${action}-${i}`}><span className={`activity-dot ${action === "d" || action === "p" ? "positive" : ""}`} aria-hidden="true" />
+      <li key={`${seconds}-${action}-${i}`}><span className={`activity-dot ${action === "d" || action === "p" || action === "g" ? "positive" : ""}`} aria-hidden="true" />
         <span>{ACTIVITY_LABELS[action]}</span><time dateTime={new Date(seconds * 1000).toISOString()}>{localTimestamp(seconds * 1000)}</time></li>)}</ul>
       : <p>No recorded status changes.</p>}
     {addedDay(item.createdAt) && <div className="activity-created"><span>Record added</span><time dateTime={item.createdAt}>{localTimestamp(item.createdAt)}</time></div>}

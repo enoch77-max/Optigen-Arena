@@ -34,6 +34,9 @@ export type Generation = {
   batchCreatedAt?: string;
   done?: boolean;
   paid?: boolean;
+  aiGenerated?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
   note?: string;
   tags?: string[];
   activity?: ActivityEntry[];
@@ -153,6 +156,11 @@ export function normalizeWorkspace(raw: unknown): WorkspaceData {
           activity: readActivity(item.activity),
           done: item.done === true,
           paid: item.paid === true,
+          // Only the direct AI flag is stored; Done displays AI-used itself and
+          // never writes this field.
+          aiGenerated: item.aiGenerated === true,
+          archived: item.archived === true,
+          archivedAt: item.archived === true && typeof item.archivedAt === "string" ? item.archivedAt : "",
           note: typeof item.note === "string" ? item.note.slice(0, 800) : "",
           ...(Array.isArray(item.tags) ? { tags: normalizeTagList(item.tags) } : {}),
           name: item.name,
@@ -442,6 +450,7 @@ export function planGeneration(
       ...buildPrompts({ name, date: input.date, invoiceNumber, remark: input.remark, prescription }),
       done: false,
       paid: false,
+      aiGenerated: false,
       note: "",
       ...(input.tags?.length ? { tags: normalizeTagList(input.tags) } : {}),
       createdAt: stamp,

@@ -10,13 +10,23 @@ export type TagColors = ReadonlyMap<string, number>;
 
 type CapsuleProps = { tags: readonly string[]; colors: TagColors; onEdit?: () => void; editLabel?: string; action?: string; limit?: number };
 
-/** The colored tag text is separate from the keyboard-accessible edit control. */
+/** Clicking a tag name opens the same tag options as the tag icon. */
 export function TagCapsules({ tags, colors, onEdit, editLabel = "Edit tags", action, limit = 3 }: CapsuleProps) {
   if (!tags.length && !onEdit) return null;
   const remaining = tags.slice(limit);
-  return <span className="tag-capsules">
-    {tags.slice(0, limit).map((tag) => <span key={tagKey(tag)} className="tag-pill" style={tagStyle(tag, colors.get(tagKey(tag)))} title={tag}>{tag}</span>)}
-    {remaining.length > 0 && <span className="tag-overflow" title={remaining.join(", ")} aria-label={`${remaining.length} more tags: ${remaining.join(", ")}`}>+{remaining.length}</span>}
+  return <span className={`tag-capsules${tags.length ? "" : " is-empty"}`}>
+    {tags.slice(0, limit).map((tag) => onEdit ? (
+      <button type="button" key={tagKey(tag)} className="tag-pill tag-pill-button" style={tagStyle(tag, colors.get(tagKey(tag)))}
+        onClick={onEdit} title={`${tag} — ${editLabel}`} aria-label={`${editLabel}: ${tag}`}>{tag}</button>
+    ) : (
+      <span key={tagKey(tag)} className="tag-pill" style={tagStyle(tag, colors.get(tagKey(tag)))} title={tag}>{tag}</span>
+    ))}
+    {remaining.length > 0 && (onEdit ? (
+      <button type="button" className="tag-overflow tag-overflow-button" title={remaining.join(", ")}
+        aria-label={`${remaining.length} more tags: ${remaining.join(", ")}. ${editLabel}`} onClick={onEdit}>+{remaining.length}</button>
+    ) : (
+      <span className="tag-overflow" title={remaining.join(", ")} aria-label={`${remaining.length} more tags: ${remaining.join(", ")}`}>+{remaining.length}</span>
+    ))}
     {onEdit && <button type="button" className={`tag-edit-control${action ? " has-label" : ""}`} onClick={onEdit}
       aria-label={editLabel} title={editLabel}><Tag size={13} aria-hidden="true" />{action && <span>{action}</span>}</button>}
   </span>;

@@ -24,6 +24,25 @@ export function setScopeSelection(current: ReadonlySet<number>, scope: readonly 
   return next;
 }
 
+/**
+ * Inclusive range in the order displayed on screen. A stale anchor (e.g. after
+ * filtering or switching views) falls back to the clicked record only.
+ */
+export function selectionRange(viewIds: readonly number[], anchor: number, end: number): number[] {
+  const from = viewIds.indexOf(anchor);
+  const to = viewIds.indexOf(end);
+  if (to < 0) return [];
+  if (from < 0) return [end];
+  return viewIds.slice(Math.min(from, to), Math.max(from, to) + 1);
+}
+
+/** Shift-click adds to earlier choices; a plain drag replaces, Ctrl/Cmd-drag adds. */
+export function selectRange(
+  current: ReadonlySet<number>, viewIds: readonly number[], anchor: number, end: number, additive = true,
+): Set<number> {
+  return new Set([...(additive ? current : []), ...selectionRange(viewIds, anchor, end)]);
+}
+
 /** Keep output in the current view's order, followed by any selected records outside that view. */
 export function selectedInViewOrder(history: readonly Generation[], view: readonly Generation[], selected: ReadonlySet<number>): Generation[] {
   const available = new Map(history.map((record) => [record.id, record]));
@@ -58,9 +77,10 @@ function csvCell(value: unknown): string {
 
 export function selectedCsv(records: readonly Generation[]): string {
   const rows: unknown[][] = [
-    ["Invoice", "Buyer", "Invoice date", "Date added", "Remark", "Work status", "Payment status", "Note", "Tags"],
+    ["Invoice", "Buyer", "Invoice date", "Date added", "Remark", "Work status", "AI prompt used", "Payment status", "Note", "Tags", "Archived", "Archived at"],
     ...records.map((record) => [record.invoiceNumber, record.name, record.date, record.createdAt, record.remark,
-      record.done ? "Done" : "Pending", record.paid ? "Paid" : "Unpaid", record.note ?? "", record.tags?.join(", ") ?? ""]),
+      record.done ? "Done" : "Pending", record.aiGenerated || record.done ? "Yes" : "No", record.paid ? "Paid" : "Unpaid", record.note ?? "", record.tags?.join(", ") ?? "",
+      record.archived ? "Yes" : "No", record.archivedAt ?? ""]),
   ];
   return `\ufeff${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

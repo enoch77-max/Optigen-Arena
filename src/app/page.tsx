@@ -1,15 +1,15 @@
 "use client";
 
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
+import type { ChangeEvent, FormEvent, KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import {
-  ArrowUpRight, Banknote, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, ClipboardPaste, Cloud, Copy, Database,
-  Download, Eye, Glasses, HardDrive, Hash, History, Info, Layers3, LoaderCircle, Plus, RefreshCw,
-  Pencil, Search, StickyNote, Tag, Trash2, Undo2, Upload, User, Users, X, Zap,
+  Archive, ArchiveRestore, ArrowUpRight, Banknote, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, ClipboardPaste, Clock3, Cloud, Copy, Database,
+  Download, HardDrive, Hash, Info, Keyboard, Layers3, LoaderCircle, MoreHorizontal, Plus, RefreshCw,
+  Pencil, Search, Sparkles, StickyNote, Tag, Trash2, Undo2, Upload, User, Users, X, Zap,
 } from "lucide-react";
 import {
   buildPrompts, detectNames, formatDates, isValidDate, MAX_BATCH, normalizeName, parsePrescriptions,
-  SAMPLE_PRESCRIPTION,
+  SAMPLE_PRESCRIPTION, type Prescription,
 } from "@/lib/prescriptions";
 import {
   applyLocalGeneration, applyLocalImport, applyLocalUndo, createDefaultWorkspace,
@@ -24,8 +24,19 @@ const HISTORY_PAGE = 100;
 const QUEUE_PAGE = 200;
 
 import { SyncPanel } from "@/components/sync-panel";
-import { BatchActions } from "@/components/batch-actions";
-import { resolveSelection, selectedCsv, selectedInViewOrder, selectedText, setScopeSelection, type CopySelection, type SelectionMode } from "@/lib/batch-management";
+import { BatchActions, type HistoryView } from "@/components/batch-actions";
+import { ActionMenu, type MenuItem } from "@/components/action-menu";
+import { ViewTabs } from "@/components/view-tabs";
+import { EyeEditor } from "@/components/eye-editor";
+import { QuickDialog } from "@/components/quick-dialog";
+import { ShortcutGuide } from "@/components/shortcut-guide";
+import { InstallBanner, InstallButton, InstallDialog } from "@/components/install-app";
+import { installState } from "@/lib/pwa";
+import {
+  applyEyeUpdates, EYE_FIELD_LABELS, invalidEyeFields, readPrescription, samePrescription, setEyeField,
+  type EyeField, type EyeReceipt, type EyeUpdate,
+} from "@/lib/eye-values";
+import { selectRange, selectedCsv, selectedInViewOrder, selectedText, setScopeSelection, type CopySelection } from "@/lib/batch-management";
 import { assignBatch, collectBatches, type BatchGroup } from "@/lib/batch-groups";
 import { AddedDate, InvoiceActivity } from "@/components/invoice-activity";
 import { HistoryDateFilter } from "@/components/history-date-filter";
@@ -37,6 +48,7 @@ import {
 } from "@/lib/tags";
 import { TagCapsules, TagEditor, type TagEditorResult } from "@/components/tags";
 import "@/components/history-dates.css";
+import "./history-list.css";
 import { searchHistory, type Range, type StatusFilter } from "@/lib/search";
 import { keyFromLink, saveWorkspaceKey, workspaceKey } from "@/lib/sync-client";
 
@@ -44,9 +56,27 @@ type Tab = "generate" | "queue" | "history";
 type Mode = "loading" | "local" | "db" | "offline";
 type FormMode = "single" | "batch";
 type TagTarget = { kind: "form"; mode: FormMode } | { kind: "buyer"; name: string } | { kind: "record"; id: number } | { kind: "bulk"; ids: number[] };
-type Toast = { id: number; message: string; isError: boolean };
+type ToastAction = { label: string; run: () => void };
+type Toast = { id: number; message: string; isError: boolean; action?: ToastAction };
 type CopyState = { id: number | null; p1: boolean; p2: boolean };
-type RecordPatch = { done?: boolean; paid?: boolean; note?: string; name?: string };
+type RecordPatch = { done?: boolean; paid?: boolean; aiGenerated?: boolean; archived?: boolean; note?: string; name?: string };
+type SelectionScope = "history" | "batch";
+type DragGesture = {
+  pointerId: number;
+  scope: SelectionScope;
+  container: HTMLElement;
+  viewIds: number[];
+  startId: number;
+  base: Set<number>;
+  additive: boolean;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  lastId: number;
+  moved: boolean;
+  frame: number | null;
+};
 
 const NO_COPIES: CopyState = { id: null, p1: false, p2: false };
 
@@ -199,16 +229,31 @@ const SEARCH_TIPS: Array<{ example: string; label: string }> = [
   { example: "3780-3790", label: "invoice range" },
   { example: "24/11", label: "invoice date" },
   { example: "unpaid", label: "status" },
+  { example: "ai used", label: "AI prompt used" },
   { example: "not done", label: "pending work" },
   { example: '"md aman"', label: "exact phrase" },
   { example: "-khan", label: "exclude" },
 ];
 
-function WorkStatus({ item, onToggle }: { item: Generation; onToggle: (id: number, field: "done" | "paid") => void }) {
+function WorkStatus({ item, onToggle }: { item: Generation; onToggle: (id: number, field: "done" | "paid" | "aiGenerated") => void }) {
   const done = item.done === true;
   const paid = item.paid === true;
+  // Displayed AI-used = direct flag OR Done (Done shows it while it lasts, without storing it).
+  const aiShown = done || item.aiGenerated === true;
   return (
     <span className="work-status">
+      <button
+        type="button"
+        className={`state-chip ai-state ${aiShown ? "is-ai-generated" : ""}`}
+        aria-pressed={aiShown}
+        disabled={done}
+        onClick={() => onToggle(item.id, "aiGenerated")}
+        title={done ? "AI prompt used — shown while Done, not stored by Done" : item.aiGenerated === true ? "AI prompt used. Click to clear" : "Mark prompt as used in AI — stays after Done is reopened"}
+        aria-label={done ? `Prompt for invoice ${item.invoiceNumber} is used in AI while Done` : item.aiGenerated === true ? `Clear AI prompt used for invoice ${item.invoiceNumber}` : `Mark prompt for invoice ${item.invoiceNumber} as used in AI`}
+      >
+        <Sparkles size={13} aria-hidden="true" />
+        <span>AI</span>
+      </button>
       <button
         type="button"
         className={`state-chip ${done ? "is-done" : ""}`}
@@ -254,9 +299,19 @@ export default function HomePage() {
   const [importMode, setImportMode] = useState<"append" | "replace">("append");
   const [search, setSearch] = useState("");
   const [historyShown, setHistoryShown] = useState(HISTORY_PAGE);
+  // History selection & view are completely separate from Generate's batch results,
+  // and nothing is ever auto-selected without the user checking a box.
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
-  const [selectionMode, setSelectionMode] = useState<SelectionMode>("custom");
-  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  const [batchSelectedIds, setBatchSelectedIds] = useState<Set<number>>(() => new Set());
+  const [dragSelecting, setDragSelecting] = useState<SelectionScope | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+  const selectionAnchorRef = useRef<Record<SelectionScope, number | null>>({ history: null, batch: null });
+  const checkboxClickRef = useRef<{ id: number; scope: SelectionScope; shift: boolean } | null>(null);
+  const dragRef = useRef<DragGesture | null>(null);
+  const [historyView, setHistoryView] = useState<HistoryView>("all");
+  const [historyBatchId, setHistoryBatchId] = useState<string | null>(null);
+  const [generatedBatchId, setGeneratedBatchId] = useState<string | null>(null);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchTips, setSearchTips] = useState(false);
@@ -282,6 +337,17 @@ export default function HomePage() {
   const [revision, setRevision] = useState(0);
   const [localHasData, setLocalHasData] = useState(false);
   const [draftsReady, setDraftsReady] = useState(false);
+  // Eye values stay hidden until "Edit eye values" is on; edits overlay the queue until their autosave lands.
+  const [eyeEdit, setEyeEdit] = useState(false);
+  const [eyeDrafts, setEyeDrafts] = useState<Record<number, Prescription>>({});
+  const [eyeState, setEyeState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [previewNext, setPreviewNext] = useState(false);
+  // The Generate window on the History tab, and the invoice it produced last.
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickDone, setQuickDone] = useState<number | null>(null);
+  const eyeDraftsRef = useRef<Record<number, Prescription>>({});
+  const eyeTimerRef = useRef<number | null>(null);
+  const quickRef = useRef(false);
   const revisionRef = useRef(0);
   const pendingCount = useRef(0);
   const lastEdit = useRef(0);
@@ -307,7 +373,7 @@ export default function HomePage() {
   const recordFlushQueuedRef = useRef(false);
   const bulkSavingRef = useRef(false);
   const bulkChangedRef = useRef(0);
-  const bulkMessageRef = useRef<string | undefined>(undefined);
+  const bulkMessageRef = useRef<{ message: string; action?: ToastAction } | undefined>(undefined);
   const storageWarned = useRef(false);
 
   const { settings, queue, history } = ws;
@@ -324,7 +390,7 @@ export default function HomePage() {
   const head = queue[0];
   const dates = formatDates(date);
   const canEdit = mode === "local" || mode === "db";
-  const canUndo = canEdit && formMode === "single" && result !== null && history[0]?.id === result.id;
+  const canUndo = canEdit && formMode === "single" && result !== null && !result.archived && history.find((item) => !item.archived)?.id === result.id;
   const parsed = useMemo(() => parsePrescriptions(importText), [importText]);
 
   // Names are found as they are typed, so the count and the queue warning are always live.
@@ -332,6 +398,10 @@ export default function HomePage() {
   const batchShort = detected.length > queue.length;
   const batchReady = detected.length > 0 && !batchShort;
 
+  // The next set as it will be used: what is being typed wins over what is stored.
+  const headEyes = head ? eyeDrafts[head.id] ?? head.prescription : SAMPLE_PRESCRIPTION;
+  // Sets listed in the editor: the next one, or one for every detected name in a batch.
+  const eyeSets = eyeEdit ? queue.slice(0, formMode === "batch" ? Math.max(1, detected.length) : 1) : [];
   const preview = useMemo(
     () =>
       buildPrompts({
@@ -339,32 +409,52 @@ export default function HomePage() {
         date,
         invoiceNumber: Number(invoice) || settings.nextInvoice,
         remark: remark.trim() || "remark",
-        prescription: head?.prescription ?? SAMPLE_PRESCRIPTION,
+        prescription: headEyes,
       }),
-    [name, date, invoice, remark, settings.nextInvoice, head],
+    [name, date, invoice, remark, settings.nextInvoice, headEyes],
   );
-  const shown = result ?? preview;
+  // While the next eye values are being edited, the cards show the live preview instead of the last result.
+  const shownResult = previewNext ? null : result;
+  const shown = shownResult ?? preview;
+  const quickResult = quickDone !== null && result?.id === quickDone ? result : null;
   // Copy progress is tracked only for prompts generated or copied in this session.
-  const tracked = result !== null && copied.id === result.id;
+  const tracked = shownResult !== null && copied.id === shownResult.id;
   const isCopied = (which: "p1" | "p2") => tracked && copied[which];
   const nextCopy = !tracked ? null : !copied.p1 ? "p1" : !copied.p2 ? "p2" : null;
 
-  // Batch membership is read from saved history, not temporary component state.
-  const savedBatches = useMemo(() => collectBatches(history), [history]);
+  // Archived records remain in the workspace and backups, but not in active History/batches.
+  const activeHistory = useMemo(() => history.filter((item) => !item.archived), [history]);
+  const archivedHistory = useMemo(() => history.filter((item) => item.archived), [history]);
+  const savedBatches = useMemo(() => collectBatches(activeHistory), [activeHistory]);
   const batches = useMemo(() => {
-    const id = batchResults[0]?.batchId;
+    const available = batchResults.filter((item) => !item.archived);
+    const id = available[0]?.batchId;
     if (!id || savedBatches.some((group) => group.id === id)) return savedBatches;
     // Show a just-generated batch while its shared snapshot is being fetched.
-    const pending: BatchGroup = { id, createdAt: batchResults[0].batchCreatedAt || batchResults[0].createdAt, records: batchResults, recovered: false };
+    const pending: BatchGroup = { id, createdAt: available[0].batchCreatedAt || available[0].createdAt, records: available, recovered: false };
     return [pending, ...savedBatches];
   }, [savedBatches, batchResults]);
-  // Keep an explicitly chosen batch stable as other devices add or remove records.
-  // If it disappears, require a new choice rather than silently selecting another batch.
-  const currentBatch = useMemo(() => selectedBatchId ? batches.find((group) => group.id === selectedBatchId) ?? null : batches[0] ?? null, [batches, selectedBatchId]);
-  const currentBatchRecords = useMemo(() => currentBatch?.records ?? [], [currentBatch]);
+  // Generate's Batch results panel tracks its own batch; History tracks its own optional batch filter.
+  const generatedBatch = useMemo(() => generatedBatchId ? batches.find((group) => group.id === generatedBatchId) ?? null : null, [batches, generatedBatchId]);
+  const currentBatchRecords = useMemo(() => generatedBatch?.records ?? [], [generatedBatch]);
+  const historyBatch = useMemo(() => historyBatchId ? batches.find((group) => group.id === historyBatchId) ?? null : batches[0] ?? null, [batches, historyBatchId]);
+  const historyBatchRecords = useMemo(() => historyBatch?.records ?? [], [historyBatch]);
 
-  // Batch mode shows its records together, in their original generation order.
-  const historyForSearch = useMemo(() => tab === "history" && selectionMode === "batch" ? currentBatchRecords : history, [tab, selectionMode, currentBatchRecords, history]);
+  useEffect(() => {
+    // If another device archives/restores an invoice, do not leave an invisible row selected.
+    const visible = new Set((historyView === "archive" ? archivedHistory : historyView === "batch" ? historyBatchRecords : activeHistory).map((item) => item.id));
+    const inBatch = new Set(currentBatchRecords.map((item) => item.id));
+    const keep = (current: Set<number>, allowed: Set<number>) => {
+      if (![...current].some((id) => !allowed.has(id))) return current;
+      return new Set([...current].filter((id) => allowed.has(id)));
+    };
+    setSelectedIds((current) => keep(current, visible));
+    setBatchSelectedIds((current) => keep(current, inBatch));
+  }, [activeHistory, archivedHistory, currentBatchRecords, historyBatchRecords, historyView]);
+
+  // History shows all records by default; Batches view filters to one saved batch without selecting anything.
+  const historyForSearch = useMemo(() => historyView === "batch" ? historyBatchRecords : historyView === "archive" ? archivedHistory : activeHistory,
+    [historyView, historyBatchRecords, archivedHistory, activeHistory]);
   const deferredSearch = useDeferredValue(search);
   const historyForTag = useMemo(() => {
     if (tagFilter === "untagged") return historyForSearch.filter((item) => !item.tags?.length);
@@ -373,49 +463,205 @@ export default function HomePage() {
   }, [historyForSearch, tagFilter]);
   const searchResult = useMemo(() => searchHistory(historyForTag, deferredSearch, statusFilter, dateRange), [historyForTag, deferredSearch, statusFilter, dateRange]);
   const filteredHistory = searchResult.hits;
-  const filtersActive = searchResult.hasQuery || statusFilter !== "all" || !!tagFilter;
+  const visibleHistoryIds = useMemo(() => filteredHistory.slice(0, historyShown).map(({ item }) => item.id), [filteredHistory, historyShown]);
+  const visibleBatchIds = useMemo(() => currentBatchRecords.map(({ id }) => id), [currentBatchRecords]);
+  const filtersActive = searchResult.hasQuery || statusFilter !== "all" || !!tagFilter || historyView !== "all";
   const historyScope = useMemo(() => filteredHistory.map((hit) => hit.item), [filteredHistory]);
   const batchScope = useMemo(() => tab === "history" ? historyScope : formMode === "batch" ? currentBatchRecords : [], [tab, historyScope, formMode, currentBatchRecords]);
   const scopeIds = useMemo(() => batchScope.map((item) => item.id), [batchScope]);
-  const allIds = useMemo(() => history.map((item) => item.id), [history]);
-  const batchIds = useMemo(() => currentBatchRecords.map((item) => item.id), [currentBatchRecords]);
-  const activeSelection = useMemo(() => resolveSelection(selectionMode, allIds, batchIds, selectedIds), [selectionMode, allIds, batchIds, selectedIds]);
+  // Selection is strictly what the user explicitly checked on the current tab.
+  const activeSelection = tab === "history" ? selectedIds : batchSelectedIds;
   const scopeSelected = useMemo(() => scopeIds.reduce((count, id) => count + Number(activeSelection.has(id)), 0), [scopeIds, activeSelection]);
-  const selectionOrder = selectionMode === "batch" ? currentBatchRecords : batchScope;
+  const selectionOrder = tab === "history" ? historyScope : currentBatchRecords;
   const selectedRecords = useMemo(() => selectedInViewOrder(history, selectionOrder, activeSelection), [history, selectionOrder, activeSelection]);
+  // Displayed AI-used drives the "Prompt used" toggle: Done counts as used.
+  const aiSelectedCount = useMemo(() => selectedRecords.filter((item) => item.done === true || item.aiGenerated === true).length, [selectedRecords]);
+  // The Done / Paid toggles are pressed only when every selected invoice has that state.
+  const doneSelectedCount = useMemo(() => selectedRecords.filter((item) => item.done === true).length, [selectedRecords]);
+  const paidSelectedCount = useMemo(() => selectedRecords.filter((item) => item.paid === true).length, [selectedRecords]);
   function openBulkTagEditor() {
+    if (!selectedRecords.length || !canEdit || busy) return;
     setTagTarget({ kind: "bulk", ids: selectedRecords.map(({ id }) => id) });
   }
 
-  /** Editing a checkbox always returns to Custom mode, carrying the current rows with it. */
-  function toggleSelection(id: number, checked: boolean) {
-    if (selectionMode !== "custom") {
-      const next = new Set(activeSelection);
-      if (checked) next.add(id); else next.delete(id);
-      setSelectionMode("custom");
-      setSelectedIds(next);
-      return;
-    }
-    setSelectedIds((current) => setScopeSelection(current, [id], checked));
+  function updateSelection(scope: SelectionScope, updater: (current: Set<number>) => Set<number>) {
+    if (scope === "history") setSelectedIds(updater);
+    else setBatchSelectedIds(updater);
   }
 
-  function changeSelectionMode(mode: SelectionMode) {
-    // Returning to Custom keeps earlier hand-picked rows; only adopt the mode's rows if there are none.
-    if (mode === "custom" && selectionMode !== "custom" && !selectedIds.size) setSelectedIds(new Set(activeSelection));
-    // Pin the batch currently shown; a new batch created on another device must
-    // not silently change which records are selected for a bulk action.
-    if (mode === "batch" && currentBatch) setSelectedBatchId(currentBatch.id);
-    setSelectionMode(mode);
+  function updateTabSelection(updater: (current: Set<number>) => Set<number>) {
+    updateSelection(tab === "history" ? "history" : "batch", updater);
+  }
+
+  function toggleSelection(id: number, checked: boolean, scope: SelectionScope, shift = false) {
+    const ordered = scope === "history" ? visibleHistoryIds : visibleBatchIds;
+    const anchor = selectionAnchorRef.current[scope];
+    if (shift && anchor !== null && ordered.includes(anchor) && ordered.includes(id)) {
+      // Shift-click always includes both endpoints, even if the target checkbox was already checked.
+      updateSelection(scope, (current) => selectRange(current, ordered, anchor, id));
+    } else {
+      updateSelection(scope, (current) => setScopeSelection(current, [id], checked));
+      selectionAnchorRef.current[scope] = id;
+    }
+  }
+
+  function handleCheckboxChange(event: ChangeEvent<HTMLInputElement>, id: number, scope: SelectionScope) {
+    const click = checkboxClickRef.current;
+    const shift = (click?.scope === scope && click.id === id && click.shift) ||
+      ("shiftKey" in event.nativeEvent && event.nativeEvent.shiftKey === true);
+    checkboxClickRef.current = null;
+    toggleSelection(id, event.currentTarget.checked, scope, shift);
+  }
+
+  function endSelectionDrag(pointerId?: number) {
+    const drag = dragRef.current;
+    if (!drag || (pointerId !== undefined && drag.pointerId !== pointerId)) return;
+    if (drag.frame !== null) window.cancelAnimationFrame(drag.frame);
+    if (drag.container.hasPointerCapture(drag.pointerId)) drag.container.releasePointerCapture(drag.pointerId);
+    dragRef.current = null;
+    setDragSelecting(null);
+  }
+
+  function dragTarget(drag: DragGesture): number {
+    const hit = document.elementFromPoint(drag.lastX, drag.lastY)?.closest<HTMLElement>("[data-select-id]");
+    const id = Number(hit?.dataset.selectId);
+    if (hit && drag.container.contains(hit) && drag.viewIds.includes(id)) return id;
+    const rows = [...drag.container.querySelectorAll<HTMLElement>("[data-select-id]")];
+    if (!rows.length) return drag.lastId;
+    // When dragging outside the list, clamp to the nearest row (also supports auto-scroll).
+    const nearest = rows.reduce((best, row) => {
+      const bounds = row.getBoundingClientRect();
+      const distance = Math.abs(drag.lastY - (bounds.top + bounds.bottom) / 2);
+      return distance < best.distance ? { row, distance } : best;
+    }, { row: rows[0], distance: Infinity });
+    return Number(nearest.row.dataset.selectId);
+  }
+
+  function extendDrag(drag: DragGesture) {
+    const id = dragTarget(drag);
+    if (id === drag.lastId && drag.moved) return;
+    drag.lastId = id;
+    updateSelection(drag.scope, () => selectRange(drag.base, drag.viewIds, drag.startId, id, drag.additive));
+  }
+
+  function scrollWhileDragging() {
+    const drag = dragRef.current;
+    if (!drag || !drag.moved) return;
+    const edge = 56;
+    const direction = drag.lastY < edge ? -1 : drag.lastY > window.innerHeight - edge ? 1 : 0;
+    if (direction) {
+      window.scrollBy(0, direction * 13);
+      extendDrag(drag);
+    }
+    drag.frame = window.requestAnimationFrame(scrollWhileDragging);
+  }
+
+  function startSelectionDrag(event: ReactPointerEvent<HTMLElement>, scope: SelectionScope, ordered: number[]) {
+    if (event.pointerType !== "mouse" || event.button !== 0 || event.altKey || busy) return;
+    const target = event.target as Element;
+    if (target.closest("button, input, label, a, select, textarea, [contenteditable], [role='menu'], [role='dialog']")) return;
+    const row = target.closest<HTMLElement>("[data-select-id]");
+    const id = Number(row?.dataset.selectId);
+    if (!row || !event.currentTarget.contains(row) || !ordered.includes(id)) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    const scopeSelection = scope === "history" ? selectedIds : batchSelectedIds;
+    dragRef.current = {
+      pointerId: event.pointerId, scope, container: event.currentTarget, viewIds: [...ordered],
+      startId: id, base: new Set(scopeSelection), additive: event.ctrlKey || event.metaKey,
+      startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY,
+      lastId: id, moved: false, frame: null,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveSelectionDrag(event: ReactPointerEvent<HTMLElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    if (!drag.moved) {
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
+      drag.moved = true;
+      setDragSelecting(drag.scope);
+      drag.frame = window.requestAnimationFrame(scrollWhileDragging);
+    }
+    event.preventDefault();
+    extendDrag(drag);
+  }
+
+  function finishSelectionDrag(event: ReactPointerEvent<HTMLElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.moved) {
+      extendDrag(drag);
+      selectionAnchorRef.current[drag.scope] = drag.startId;
+    } else if (event.shiftKey) {
+      toggleSelection(drag.startId, true, drag.scope, true);
+    } else {
+      updateSelection(drag.scope, () => {
+        if (!drag.additive) return new Set([drag.startId]);
+        return setScopeSelection(drag.base, [drag.startId], !drag.base.has(drag.startId));
+      });
+      selectionAnchorRef.current[drag.scope] = drag.startId;
+    }
+    endSelectionDrag(event.pointerId);
+  }
+
+  function handleSelectionKey(event: KeyboardEvent<HTMLElement>, scope: SelectionScope, ordered: number[]) {
+    const target = event.target as HTMLElement;
+    const checkbox = target.matches("input.bulk-checkbox") ? target as HTMLInputElement : null;
+    if (!checkbox && target !== event.currentTarget) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a" && ordered.length) {
+      event.preventDefault();
+      updateSelection(scope, (current) => new Set([...current, ...ordered]));
+      selectionAnchorRef.current[scope] = ordered[0];
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      updateSelection(scope, () => new Set());
+      selectionAnchorRef.current[scope] = null;
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const currentId = Number(checkbox?.closest<HTMLElement>("[data-select-id]")?.dataset.selectId);
+    const currentIndex = checkbox ? ordered.indexOf(currentId) : event.key === "ArrowDown" ? -1 : ordered.length;
+    if (!ordered.length) return;
+    const next = Math.max(0, Math.min(ordered.length - 1, currentIndex + (event.key === "ArrowDown" ? 1 : -1)));
+    event.preventDefault();
+    if (event.shiftKey && checkbox) {
+      const anchor = selectionAnchorRef.current[scope] ?? currentId;
+      selectionAnchorRef.current[scope] = anchor;
+      updateSelection(scope, (current) => selectRange(current, ordered, anchor, ordered[next]));
+    } else {
+      selectionAnchorRef.current[scope] = ordered[next];
+    }
+    event.currentTarget.querySelector<HTMLElement>(`[data-select-id="${ordered[next]}"] input.bulk-checkbox`)?.focus();
+  }
+
+  function changeHistoryView(view: HistoryView) {
+    if (view === historyView) return;
+    // A view switch never carries hidden selections into a different bulk action.
+    setSelectedIds(new Set());
+    selectionAnchorRef.current.history = null;
+    setActivityId(null);
+    setEditingId(null);
+    if (view === "batch" && historyBatch) setHistoryBatchId(historyBatch.id);
+    setHistoryView(view);
+    setHistoryShown(HISTORY_PAGE);
   }
 
   function clearSelection() {
-    setSelectionMode("custom");
-    setSelectedIds(new Set());
+    updateTabSelection(() => new Set());
+    selectionAnchorRef.current[tab === "history" ? "history" : "batch"] = null;
   }
 
   function chooseBatch(id: string) {
-    setSelectedBatchId(id);
-    setSelectionMode("batch");
+    setSelectedIds(new Set());
+    selectionAnchorRef.current.history = null;
+    setHistoryBatchId(id);
+    setHistoryView("batch");
     setHistoryShown(HISTORY_PAGE);
   }
 
@@ -432,7 +678,7 @@ export default function HomePage() {
   // Ctrl/⌘ + K opens History search from anywhere; "/" focuses it while on History.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (document.querySelector("dialog.tags-dialog[open]")) return;
+      if (document.querySelector("dialog[open], [role='dialog'][aria-modal='true']") || quickRef.current) return;
       const target = event.target as HTMLElement | null;
       const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if ((event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey) && !event.altKey) {
@@ -442,22 +688,44 @@ export default function HomePage() {
       } else if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey && tab === "history") {
         event.preventDefault();
         searchRef.current?.focus();
+      } else if ((event.key === "g" || event.key === "G") && !typing && !event.metaKey && !event.ctrlKey && !event.altKey
+        && tab === "history" && (modeRef.current === "local" || modeRef.current === "db")) {
+        // G opens the Generate window without leaving History.
+        event.preventDefault();
+        quickRef.current = true;
+        setQuickDone(null);
+        setQuickOpen(true);
+      } else if (event.key === "?" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.repeat) {
+        event.preventDefault();
+        setShortcutsOpen(true);
+      } else if ((event.key === "i" || event.key === "I") && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.repeat) {
+        // Open the install help without hunting through the menu.
+        event.preventDefault();
+        setInstallOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [tab]);
 
+  // The install banner/button can ask for the step-by-step dialog (iOS has no prompt API).
+  useEffect(() => {
+    const open = () => setInstallOpen(true);
+    window.addEventListener("promptgen:open-install", open);
+    return () => window.removeEventListener("promptgen:open-install", open);
+  }, []);
+
   function clearSearch() {
     changeSearch("");
     changeStatusFilter("all");
     setDateRange(ALL_HISTORY_DATES);
     setTagFilter("");
+    changeHistoryView("all");
     searchRef.current?.focus();
   }
 
-  const notify = useCallback((message: string, isError = false) => {
-    setToast({ id: Date.now() + Math.random(), message, isError });
+  const notify = useCallback((message: string, isError = false, action?: ToastAction) => {
+    setToast({ id: Date.now() + Math.random(), message, isError, action });
   }, []);
 
   const switchMode = useCallback((next: Mode) => {
@@ -469,12 +737,24 @@ export default function HomePage() {
   const commit = useCallback((next: WorkspaceData, options?: { save?: boolean; syncInputs?: boolean }) => {
     wsRef.current = next;
     setWs(next);
-    setSelectedIds((current) => {
+    // Edits for eye values that were used or removed (here or on another device) no longer apply.
+    const drafts = eyeDraftsRef.current;
+    if (Object.keys(drafts).length) {
+      const queued = new Set(next.queue.map((entry) => entry.id));
+      if (Object.keys(drafts).some((key) => !queued.has(Number(key)))) {
+        const kept = Object.fromEntries(Object.entries(drafts).filter(([key]) => queued.has(Number(key))));
+        eyeDraftsRef.current = kept;
+        setEyeDrafts(kept);
+      }
+    }
+    const prune = (current: Set<number>) => {
       if (!current.size) return current;
       const available = new Set(next.history.map((item) => item.id));
       const remaining = new Set([...current].filter((id) => available.has(id)));
       return remaining.size === current.size ? current : remaining;
-    });
+    };
+    setSelectedIds(prune);
+    setBatchSelectedIds(prune);
     if (options?.save !== false) saveLocalWorkspace(next);
     if (options?.syncInputs) {
       setDate(next.settings.date);
@@ -666,7 +946,8 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), toast.isError ? 4600 : 2400);
+    // Toasts with an action stay a little longer so the shortcut can be used.
+    const timer = window.setTimeout(() => setToast(null), toast.isError ? 4600 : toast.action ? 5200 : 2400);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -729,7 +1010,7 @@ export default function HomePage() {
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (document.querySelector("dialog.tags-dialog[open]")) return;
+      if (document.querySelector("dialog[open], [role='dialog'][aria-modal='true']")) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       if ((event.key === "r" || event.key === "R") && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -796,6 +1077,156 @@ export default function HomePage() {
     }
   }
 
+  function setDrafts(next: Record<number, Prescription>) {
+    eyeDraftsRef.current = next;
+    setEyeDrafts(next);
+  }
+
+  /** Valid edits that differ from what is stored. */
+  function pendingEyes(): EyeUpdate[] {
+    const queued = new Map(wsRef.current.queue.map((entry) => [entry.id, entry]));
+    const updates: EyeUpdate[] = [];
+    for (const [key, draft] of Object.entries(eyeDraftsRef.current)) {
+      const entry = queued.get(Number(key));
+      const prescription = readPrescription(draft);
+      if (entry && prescription && !samePrescription(prescription, entry.prescription)) updates.push({ id: entry.id, prescription });
+    }
+    return updates;
+  }
+
+  /** Drops edits that are now stored; keeps anything typed since, and anything not valid yet. */
+  function settleEyes() {
+    const queued = new Map(wsRef.current.queue.map((entry) => [entry.id, entry]));
+    setDrafts(Object.fromEntries(Object.entries(eyeDraftsRef.current).filter(([key, draft]) => {
+      const entry = queued.get(Number(key));
+      const clean = readPrescription(draft);
+      return entry !== undefined && !(clean && samePrescription(clean, entry.prescription));
+    })));
+  }
+
+  /** Browser-only storage: writes the edited eye values straight into the queue. */
+  function saveEyesLocal(): boolean {
+    if (eyeTimerRef.current) { window.clearTimeout(eyeTimerRef.current); eyeTimerRef.current = null; }
+    const updates = pendingEyes();
+    if (!updates.length) { settleEyes(); return true; }
+    try {
+      commit(applyEyeUpdates(wsRef.current, updates));
+      settleEyes();
+      setEyeState("saved");
+      void confirmSaved();
+      return true;
+    } catch (error) {
+      setEyeState("error");
+      notify(errorText(error, "Could not save the eye values."), true);
+      return false;
+    }
+  }
+
+  /** Saves the edited eye values (this browser or the shared database). Resolves false when the save failed. */
+  function flushEyes(): Promise<boolean> {
+    if (modeRef.current === "local") {
+      const newer = readNewerLocal(wsRef.current);
+      if (newer) commit(newer, { save: false });
+      return Promise.resolve(saveEyesLocal());
+    }
+    if (eyeTimerRef.current) { window.clearTimeout(eyeTimerRef.current); eyeTimerRef.current = null; }
+    if (modeRef.current !== "db") return Promise.resolve(pendingEyes().length === 0);
+    if (!pendingEyes().length) { settleEyes(); return Promise.resolve(true); }
+    // Same ordered write chain as settings, drafts and status, so Generate always runs after the edit.
+    pendingCount.current += 1;
+    const task = pendingPatch.current.catch(() => undefined).then(async () => {
+      try {
+        const updates = pendingEyes();
+        if (!updates.length) { settleEyes(); return true; }
+        setEyeState("saving");
+        const { receipt } = await apiJson<{ receipt?: EyeReceipt }>("/api/eyes", { method: "POST", body: JSON.stringify({ updates }) });
+        let applied = false;
+        if (receipt && receipt.baseRevision === revisionRef.current) {
+          // Nothing else changed: apply the same edit here instead of downloading every prompt again.
+          try {
+            commit(applyEyeUpdates(wsRef.current, updates));
+            revisionRef.current = receipt.revision;
+            setRevision(receipt.revision);
+            applied = true;
+          } catch { /* The queue moved meanwhile: take the full snapshot below. */ }
+        }
+        if (!applied) await refreshFromDb(false);
+        settleEyes();
+        setEyeState("saved");
+        return true;
+      } catch (error) {
+        setEyeState("error");
+        notify(errorText(error, "Could not save the eye values."), true);
+        return false;
+      } finally {
+        pendingCount.current -= 1;
+      }
+    });
+    pendingPatch.current = task.then(() => undefined);
+    return task;
+  }
+
+  function changeEye(id: number, field: EyeField, value: string) {
+    const entry = wsRef.current.queue.find((item) => item.id === id);
+    if (!entry) return;
+    lastEdit.current = Date.now();
+    setDrafts({ ...eyeDraftsRef.current, [id]: setEyeField(eyeDraftsRef.current[id] ?? entry.prescription, field, value) });
+    setEyeState("idle");
+    // The prompt cards follow the typing straight away.
+    if (formMode === "single") setPreviewNext(true);
+    if (eyeTimerRef.current) window.clearTimeout(eyeTimerRef.current);
+    // Saved shortly after typing stops; Generate saves immediately.
+    eyeTimerRef.current = window.setTimeout(() => { eyeTimerRef.current = null; void flushEyes(); }, 900);
+  }
+
+  /** Names the first edited set that cannot be used yet, so a generation never silently ignores an edit. */
+  function eyeProblem(count: number): string | null {
+    for (const entry of wsRef.current.queue.slice(0, count)) {
+      const draft = eyeDraftsRef.current[entry.id];
+      if (draft && !readPrescription(draft)) {
+        setEyeEdit(true);
+        return `Check the eye values: ${invalidEyeFields(draft).map((field) => EYE_FIELD_LABELS[field]).join(", ")}.`;
+      }
+    }
+    return null;
+  }
+
+  function toggleEyeEdit() {
+    const next = !eyeEdit;
+    setEyeEdit(next);
+    setPreviewNext(next && formMode === "single");
+    if (!next) void flushEyes();
+  }
+
+  function openQuick() {
+    if (!canMutate()) return;
+    quickRef.current = true;
+    setQuickDone(null);
+    setQuickOpen(true);
+  }
+
+  function closeQuick() {
+    quickRef.current = false;
+    setQuickOpen(false);
+    void flushEyes();
+  }
+
+  /** After a batch: the Generate tab lists it; from the History window the list stays, showing that batch. */
+  function showBatchResults() {
+    setEyeState("idle");
+    if (quickRef.current) closeQuick();
+    else setTab("generate");
+  }
+
+  async function copyQuick(item: Generation, which: "p1" | "p2") {
+    try {
+      await copyToClipboard(which === "p1" ? item.promptOne : item.promptTwo);
+      setCopied((current) => ({ ...(current.id === item.id ? current : NO_COPIES), id: item.id, [which]: true }));
+    } catch {
+      notify("Copy failed. Select the text and copy it manually.", true);
+    }
+  }
+
   function finishSingle(generation: Generation) {
     // Protect the cleared draft from snapshots until its debounced save runs.
     lastEdit.current = Date.now();
@@ -803,18 +1234,24 @@ export default function HomePage() {
     setCopied({ id: generation.id, p1: false, p2: false });
     setName("");
     setTagDraft((current) => ({ ...current, single: [] }));
-    setTab("generate");
+    setPreviewNext(false);
+    setEyeState("idle");
+    // From the History window the result is shown right there instead of switching tabs.
+    if (quickRef.current) setQuickDone(generation.id);
+    else setTab("generate");
     nameRef.current?.focus();
+    // In the History window the result strip is the confirmation, so no toast covers the form.
+    const say = (message: string) => { if (!quickRef.current) notify(message); };
     if (!autoCopy) {
-      notify(`#${generation.invoiceNumber} generated`);
+      say(`#${generation.invoiceNumber} generated`);
       return;
     }
     copyToClipboard(generation.promptOne).then(
       () => {
         setCopied((current) => (current.id === generation.id ? { ...current, p1: true } : current));
-        notify(`#${generation.invoiceNumber} generated · Prompt 1 copied`);
+        say(`#${generation.invoiceNumber} generated · Prompt 1 copied`);
       },
-      () => notify(`#${generation.invoiceNumber} generated`),
+      () => say(`#${generation.invoiceNumber} generated`),
     );
   }
 
@@ -842,6 +1279,8 @@ export default function HomePage() {
     let generationTags: string[][];
     try { generationTags = names.map((entry) => tagsForBuyer(tags, buyerTags, entry)); }
     catch (error) { return notify(errorText(error, "Check the tags for this generation."), true); }
+    const eyeIssue = eyeProblem(names.length);
+    if (eyeIssue) return notify(eyeIssue, true);
     const currentQueue = wsRef.current.queue.length;
     if (currentQueue < names.length) {
       notify(
@@ -859,6 +1298,8 @@ export default function HomePage() {
         // If another tab generated in the meantime, continue from its numbers instead of reusing ours.
         const newer = readNewerLocal(wsRef.current);
         if (newer) commit(newer, { save: false });
+        // Edited eye values are stored first, so this generation uses exactly what is on screen.
+        if (!saveEyesLocal()) return;
         const base = wsRef.current;
         const library = extendTagLibrary(base.settings.tagLibrary, generationTags.flat());
         const inputs = names.map((entry, index) => ({ name: entry, date, remark: cleanRemark, tags: canonicalTags(generationTags[index], library) }));
@@ -876,15 +1317,15 @@ export default function HomePage() {
           }
           commit({ ...base, settings: { ...base.settings, date, remark: cleanRemark, nextInvoice: plan.nextInvoice, tagLibrary: library },
             queue: base.queue.slice(plan.used), history: [...plan.generations.slice().reverse(), ...base.history] }, { syncInputs: true });
-          setSelectedIds(new Set());
-          setSelectionMode("batch");
-          setSelectedBatchId(batchId);
+          // Only update the Generate tab's Batch results; never hijack History's view or auto-select rows.
+          setBatchSelectedIds(new Set());
+          setGeneratedBatchId(batchId);
           setBatchResults(plan.generations);
           setExpanded(null);
           lastEdit.current = Date.now();
           setBatchText("");
           setTagDraft((current) => ({ ...current, batch: [], buyers: [] }));
-          setTab("generate");
+          showBatchResults();
           notify(`${plan.generations.length} prompts · #${plan.generations[0].invoiceNumber}–${plan.generations[plan.generations.length - 1].invoiceNumber}`);
           void confirmSaved();
           return;
@@ -901,6 +1342,8 @@ export default function HomePage() {
 
     setBusy(true);
     try {
+      // Edited eye values are stored first, so this generation uses exactly what is on screen.
+      if (!(await flushEyes())) return;
       await pendingPatch.current;
       if (!generationRequest.current) generationRequest.current = crypto.randomUUID();
       const response = await apiJson<{ generations: Generation[] }>("/api/generate", {
@@ -909,15 +1352,15 @@ export default function HomePage() {
       });
       const ordered = response.generations.slice().sort((a, b) => a.invoiceNumber - b.invoiceNumber);
       if (formMode === "batch") {
-        setSelectedIds(new Set());
-        setSelectionMode("batch");
-        setSelectedBatchId(ordered[0]?.batchId ?? null);
+        // Only update the Generate tab's Batch results; never hijack History's view or auto-select rows.
+        setBatchSelectedIds(new Set());
+        setGeneratedBatchId(ordered[0]?.batchId ?? null);
         setBatchResults(ordered);
         setExpanded(null);
         lastEdit.current = Date.now();
         setBatchText("");
         setTagDraft((current) => ({ ...current, batch: [], buyers: [] }));
-        setTab("generate");
+        showBatchResults();
         notify(`${ordered.length} prompts · #${ordered[0].invoiceNumber}–${ordered[ordered.length - 1].invoiceNumber}`);
       } else {
         finishSingle(ordered[ordered.length - 1]);
@@ -936,6 +1379,7 @@ export default function HomePage() {
     const target = result;
     const done = () => {
       setResult(null);
+      setQuickDone(null);
       setCopied(NO_COPIES);
       setName(target.name);
       setTagDraft((current) => ({ ...current, single: target.tags ?? [] }));
@@ -1061,7 +1505,7 @@ export default function HomePage() {
         } else if (bulkSavingRef.current) {
           bulkSavingRef.current = false;
           setBulkSaving(false);
-          if (!failed) notify(bulkMessageRef.current ?? `Updated ${bulkChangedRef.current} ${bulkChangedRef.current === 1 ? "record" : "records"}`);
+          if (!failed) notify(bulkMessageRef.current?.message ?? `Updated ${bulkChangedRef.current} ${bulkChangedRef.current === 1 ? "record" : "records"}`, false, bulkMessageRef.current?.action);
           bulkChangedRef.current = 0;
           bulkMessageRef.current = undefined;
         }
@@ -1070,7 +1514,7 @@ export default function HomePage() {
     void pendingPatch.current.catch(() => undefined);
   }
 
-  function updateRecords(ids: readonly number[], patch: RecordPatch, bulk = false, message?: string) {
+  function updateRecords(ids: readonly number[], patch: RecordPatch, bulk = false, message?: string, action?: ToastAction) {
     if (!canMutate()) return;
     const current = wsRef.current;
     const targets = new Set(ids);
@@ -1080,6 +1524,8 @@ export default function HomePage() {
       (bulk && modeRef.current === "db") ||
       (patch.done !== undefined && patch.done !== (item.done === true)) ||
       (patch.paid !== undefined && patch.paid !== (item.paid === true)) ||
+      (patch.aiGenerated !== undefined && patch.aiGenerated !== (item.aiGenerated === true)) ||
+      (patch.archived !== undefined && patch.archived !== (item.archived === true)) ||
       (patch.note !== undefined && patch.note !== (item.note ?? "")) ||
       (patch.name !== undefined && normalizeName(patch.name) !== item.name)
     ));
@@ -1098,8 +1544,8 @@ export default function HomePage() {
     if (modeRef.current === "local") {
       void confirmSaved();
       if (patch.note !== undefined) setNoteState("saved");
-      if (bulk) notify(message ?? `Updated ${changed.length} ${changed.length === 1 ? "record" : "records"}`);
-      else if (message) notify(message);
+      if (bulk) notify(message ?? `Updated ${changed.length} ${changed.length === 1 ? "record" : "records"}`, false, action);
+      else if (message) notify(message, false, action);
       return;
     }
     for (const id of changedIds) {
@@ -1109,7 +1555,7 @@ export default function HomePage() {
     if (bulk || message) {
       bulkSavingRef.current = true;
       bulkChangedRef.current += changed.length;
-      bulkMessageRef.current = message;
+      bulkMessageRef.current = message ? { message, action } : undefined;
       setBulkSaving(true);
     }
     queueRecordFlush();
@@ -1119,10 +1565,77 @@ export default function HomePage() {
     updateRecords([id], patch);
   }
 
-  function setWorkStatus(id: number, field: "done" | "paid") {
+  function archiveRecords(ids: readonly number[], archived: boolean) {
+    // Saves queue in order and work from the optimistic state, so a save in flight never blocks a new action.
+    if (busy || !canMutate()) return;
+    const targets = new Set(ids);
+    const affected = wsRef.current.history.filter((item) => targets.has(item.id) && (item.archived === true) !== archived);
+    if (!affected.length) { notify(archived ? "Already archived." : "Already in History."); return; }
+    const changedIds = affected.map((item) => item.id);
+    if (noteOpenRef.current !== null && targets.has(noteOpenRef.current)) {
+      const noteId = noteOpenRef.current;
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+      if (noteDraftRef.current.trim() !== (wsRef.current.history.find((item) => item.id === noteId)?.note ?? "")) {
+        saveNote(noteId, noteDraftRef.current);
+      }
+      noteOpenRef.current = null;
+      setOpenNoteId(null);
+    }
+    setActivityId((current) => current !== null && targets.has(current) ? null : current);
+    setEditingId((current) => current !== null && targets.has(current) ? null : current);
+    // Archiving hides records from History, so the toast offers a direct route to the Archive view.
+    const jumpToArchive = { label: "View archive", run: () => { setTab("history"); changeHistoryView("archive"); } };
+    updateRecords(changedIds, { archived }, changedIds.length > 1,
+      `${archived ? "Archived" : "Restored"} ${affected.length} ${affected.length === 1 ? "invoice" : "invoices"}`,
+      archived ? jumpToArchive : undefined);
+    setSelectedIds((current) => setScopeSelection(current, changedIds, false));
+    setBatchSelectedIds((current) => setScopeSelection(current, changedIds, false));
+  }
+
+  function setWorkStatus(id: number, field: "done" | "paid" | "aiGenerated") {
     const item = wsRef.current.history.find((entry) => entry.id === id);
     if (!item) return;
+    if (field === "aiGenerated") {
+      // Done only *displays* AI-used; the direct flag can change while not Done.
+      if (item.done === true) return;
+      updateRecord(id, { aiGenerated: item.aiGenerated !== true });
+      return;
+    }
     updateRecord(id, { [field]: item[field] !== true });
+  }
+
+  /**
+   * Bulk "Prompt used" toggle. AI cannot change while a record is Done, so Done
+   * records are skipped; when every selected record is Done there is nothing to do.
+   */
+  function updateAiSelected(desired: boolean) {
+    if (!canMutate()) return;
+    const changeable = selectedRecords.filter((item) => item.done !== true);
+    if (!changeable.length) { notify("Reopen Done records to change AI used."); return; }
+    const count = changeable.length;
+    updateRecords(changeable.map((item) => item.id), { aiGenerated: desired }, true,
+      desired ? `Marked ${count} ${count === 1 ? "invoice" : "invoices"} as AI used`
+        : `Cleared AI used on ${count} ${count === 1 ? "invoice" : "invoices"}`);
+  }
+
+  /** Routes the bulk toggles, with a message that names the direction actually applied. */
+  function handleBulkStatus(patch: { done?: boolean; paid?: boolean; aiGenerated?: boolean }) {
+    const onlyAi = patch.aiGenerated !== undefined && patch.done === undefined && patch.paid === undefined;
+    if (onlyAi) {
+      updateAiSelected(patch.aiGenerated!);
+      return;
+    }
+    const ids = selectedRecords.map((item) => item.id);
+    const count = ids.length;
+    if (patch.done !== undefined && patch.paid === undefined && patch.aiGenerated === undefined) {
+      updateRecords(ids, { done: patch.done }, true, patch.done ? `Marked ${count} as done` : `Marked ${count} as not done`);
+      return;
+    }
+    if (patch.paid !== undefined && patch.done === undefined && patch.aiGenerated === undefined) {
+      updateRecords(ids, { paid: patch.paid }, true, patch.paid ? `Marked ${count} as paid` : `Marked ${count} as unpaid`);
+      return;
+    }
+    updateRecords(ids, patch, true);
   }
 
   function saveNote(id: number, raw: string) {
@@ -1204,8 +1717,8 @@ export default function HomePage() {
   }
 
   async function copyPrompt(which: "p1" | "p2") {
-    if (!result) return;
-    const target = result;
+    if (!shownResult) return;
+    const target = shownResult;
     try {
       await copyToClipboard(which === "p1" ? target.promptOne : target.promptTwo);
       setCopied((current) => ({ ...(current.id === target.id ? current : NO_COPIES), id: target.id, [which]: true }));
@@ -1249,7 +1762,7 @@ export default function HomePage() {
   }
 
   async function createBatchFromSelection() {
-    if (busy || bulkSavingRef.current || !canMutate() || !selectedRecords.length) return;
+    if (busy || !canMutate() || !selectedRecords.length) return;
     if (selectedRecords.length > MAX_BATCH) return notify(`Select at most ${MAX_BATCH} records for one batch.`, true);
     if (selectedRecords.some((item) => item.batchId)) return notify("Select only records that are not already in a batch.", true);
     const ids = selectedRecords.map((item) => item.id);
@@ -1270,10 +1783,8 @@ export default function HomePage() {
         commit({ ...current, history: assignBatch(current.history, ids, batchId, new Date().toISOString()) });
         void confirmSaved();
       }
-      setSelectedBatchId(batchId);
       setSelectedIds(new Set());
-      setSelectionMode("batch");
-      setHistoryShown(HISTORY_PAGE);
+      setBatchSelectedIds(new Set());
       notify(`Saved batch of ${ids.length} ${ids.length === 1 ? "name" : "names"}`);
     } catch (error) {
       notify(errorText(error, "Could not save the batch."), true);
@@ -1307,7 +1818,7 @@ export default function HomePage() {
   }
 
   async function deleteSelected() {
-    if (busy || bulkSavingRef.current || !canMutate() || !selectedRecords.length) return;
+    if (busy || !canMutate() || !selectedRecords.length) return;
     const ids = selectedRecords.map((item) => item.id);
     const targets = new Set(ids);
     if (!window.confirm(`Permanently delete ${ids.length} selected ${ids.length === 1 ? "record" : "records"}?\n\nSaved prompts, notes and activity will be removed. Eye values will not return to the queue and the next invoice number will not change.`)) return;
@@ -1331,8 +1842,10 @@ export default function HomePage() {
         void confirmSaved();
       }
       setSelectedIds((current) => setScopeSelection(current, ids, false));
+      setBatchSelectedIds((current) => setScopeSelection(current, ids, false));
       setBatchResults((current) => current.filter((item) => !targets.has(item.id)));
       setResult((current) => current && targets.has(current.id) ? null : current);
+      setQuickDone((current) => current !== null && targets.has(current) ? null : current);
       if (noteOpenRef.current !== null && targets.has(noteOpenRef.current)) { noteOpenRef.current = null; setOpenNoteId(null); }
       if (activityId !== null && targets.has(activityId)) setActivityId(null);
       notify(`${removed} ${removed === 1 ? "record" : "records"} deleted${removed < ids.length ? "; some were already removed" : ""}`);
@@ -1355,6 +1868,8 @@ export default function HomePage() {
     try {
       if (!shared) {
         const current = readNewerLocal(wsRef.current) ?? wsRef.current;
+        const available = new Set(current.history.map((item) => item.id));
+        if (updates.some((entry) => !available.has(entry.id))) throw new Error("A selected invoice was removed. Refresh and try again.");
         const library = extendTagLibrary(current.settings.tagLibrary, [...create, ...updates.flatMap((entry) => entry.add)]);
         const history = applyTagUpdates(current.history, new Map(updates.map((entry) => [entry.id, entry])), library);
         const data = { ...current, settings: { ...current.settings, tagLibrary: library }, history };
@@ -1459,10 +1974,12 @@ export default function HomePage() {
   }
 
   function openQueue() {
+    if (quickRef.current) closeQuick();
     const current = wsRef.current.queue;
     setImportMode(current.length === 0 || current.every((item) => item.isSample) ? "replace" : "append");
     setTab("queue");
-    window.setTimeout(() => importRef.current?.focus(), 40);
+    // Focusing the paste box is handy with a keyboard, but on phones it would pop the on-screen keyboard every time.
+    if (!window.matchMedia("(pointer: coarse)").matches) window.setTimeout(() => importRef.current?.focus(), 40);
   }
 
   async function pasteName() {
@@ -1547,10 +2064,15 @@ export default function HomePage() {
 
   async function removeHistory(id?: number) {
     if (busy || !canMutate()) return;
-    if (id === undefined && !window.confirm("Delete all saved prompts? Invoice number and queue stay as they are.")) return;
+    const ids = id !== undefined ? [id] : (historyView === "archive" ? archivedHistory : activeHistory).map((item) => item.id);
+    if (!ids.length) return;
+    const targets = new Set(ids);
+    const label = id !== undefined ? `invoice #${wsRef.current.history.find((item) => item.id === id)?.invoiceNumber ?? id}`
+      : historyView === "archive" ? `all ${ids.length} archived invoices` : `all ${ids.length} active invoices`;
+    if (!window.confirm(`Permanently delete ${label}? This cannot be undone.\n\nThe next invoice number and queued eye values will not change${id === undefined && historyView !== "archive" ? ". Archived invoices will be kept" : ""}.`)) return;
     setBusy(true);
     try {
-      if (noteOpenRef.current !== null && (id === undefined || noteOpenRef.current === id)) {
+      if (noteOpenRef.current !== null && targets.has(noteOpenRef.current)) {
         if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
         const openId = noteOpenRef.current;
         if (noteDraftRef.current.trim() !== (wsRef.current.history.find((item) => item.id === openId)?.note ?? "")) {
@@ -1559,22 +2081,26 @@ export default function HomePage() {
       }
       if (modeRef.current === "db") {
         await pendingPatch.current;
-        await apiJson("/api/history", { method: "DELETE", body: JSON.stringify(id === undefined ? { all: true } : { id }) });
+        await apiJson("/api/history", { method: "DELETE", body: JSON.stringify({ ids }) });
         await refreshFromDb(false);
       } else {
         const current = wsRef.current;
-        commit({ ...current, history: id === undefined ? [] : current.history.filter((item) => item.id !== id) });
+        commit({ ...current, history: current.history.filter((item) => !targets.has(item.id)) });
         void confirmSaved();
       }
-      if (noteOpenRef.current !== null && (id === undefined || noteOpenRef.current === id)) {
+      if (noteOpenRef.current !== null && targets.has(noteOpenRef.current)) {
         noteOpenRef.current = null;
         setOpenNoteId(null);
       }
-      if (result && (id === undefined || result.id === id)) {
-        setResult(null);
-        setCopied(NO_COPIES);
-      }
-      if (id === undefined) setBatchResults([]);
+      setActivityId((current) => current !== null && targets.has(current) ? null : current);
+      setEditingId((current) => current !== null && targets.has(current) ? null : current);
+      setQuickDone((current) => current !== null && targets.has(current) ? null : current);
+      setResult((current) => current !== null && targets.has(current.id) ? null : current);
+      if (result && targets.has(result.id)) setCopied(NO_COPIES);
+      setBatchResults((current) => current.filter((item) => !targets.has(item.id)));
+      setSelectedIds((current) => setScopeSelection(current, ids, false));
+      setBatchSelectedIds((current) => setScopeSelection(current, ids, false));
+      notify(`${ids.length} ${ids.length === 1 ? "invoice" : "invoices"} deleted permanently`);
     } catch (error) {
       notify(errorText(error, "Could not delete."), true);
     } finally {
@@ -1651,8 +2177,11 @@ export default function HomePage() {
       setCopied(NO_COPIES);
       setBatchResults([]);
       setSelectedIds(new Set());
-      setSelectedBatchId(null);
-      setSelectionMode("custom");
+      setBatchSelectedIds(new Set());
+      setHistoryView("all");
+      setHistoryBatchId(null);
+      setGeneratedBatchId(null);
+      setQuickDone(null);
       setTagDraft(data.drafts?.tags ?? EMPTY_TAG_DRAFT);
       setTagFilter("");
       setTagTarget(null);
@@ -1667,7 +2196,7 @@ export default function HomePage() {
 
   async function connectShared(key: string) {
     if (workspaceKey() !== key.trim()) {
-      setSelectedIds(new Set()); setSelectedBatchId(null); setBatchResults([]); setSelectionMode("custom");
+      setSelectedIds(new Set()); setBatchSelectedIds(new Set()); setHistoryView("all"); setHistoryBatchId(null); setGeneratedBatchId(null); setBatchResults([]); setQuickDone(null);
       setTagTarget(null); setTagFilter(""); setTagDraft(EMPTY_TAG_DRAFT);
     }
     saveWorkspaceKey(key); switchMode("loading"); await connect();
@@ -1684,6 +2213,47 @@ export default function HomePage() {
   }
 
   const parseState = !importText.trim() ? "" : parsed.errors.length ? "err" : "ok";
+
+  function changeTab(next: Tab) {
+    if (next === "queue") openQueue();
+    else setTab(next);
+  }
+
+  /** Shows a saved record's two prompts on the Generate view. */
+  function openPrompts(item: Generation) {
+    setPreviewNext(false);
+    setResult(item);
+    setCopied(NO_COPIES);
+    setFormMode("single");
+    setTab("generate");
+    window.setTimeout(() => document.getElementById("prompt-1")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60);
+  }
+
+  // Read once per render: the menu entry simply opens the install dialog, which
+  // explains the native prompt, the iOS Share-sheet route, or the browser menu.
+  const installSnapshot = installState();
+  const installHint = installSnapshot.installed ? "installed" : installSnapshot.canPrompt ? "ready" : installSnapshot.iosManual ? "iOS" : "help";
+
+  // Rare, whole-workspace actions live behind one labelled menu instead of a row of look-alike icons.
+  const topMenu: MenuItem[] = [
+    { kind: "label", label: "Workspace" },
+    { icon: <Cloud size={15} />, label: mode === "db" ? "Shared workspace…" : "Share across devices…", hint: mode === "db" ? "connected" : undefined, onSelect: () => setSyncOpen(true) },
+    { icon: <RefreshCw size={15} />, label: "Refresh data", hint: "R", onSelect: () => void manualRefresh(), disabled: refreshing },
+    { kind: "rule" },
+    { kind: "label", label: "Records" },
+    { icon: <Archive size={15} />, label: "Archive", hint: archivedHistory.length ? `${archivedHistory.length}` : "empty", onSelect: () => { setTab("history"); changeHistoryView("archive"); } },
+    { kind: "rule" },
+    { kind: "label", label: "Backup" },
+    { icon: <Download size={15} />, label: "Download backup file", onSelect: () => void exportBackup(), disabled: mode === "loading" },
+    { icon: <Upload size={15} />, label: "Restore from backup…", onSelect: () => fileRef.current?.click(), disabled: !canEdit || busy },
+    { kind: "rule" },
+    { kind: "label", label: "App" },
+    { icon: <Download size={15} />, label: "Install app", hint: installHint, onSelect: () => setInstallOpen(true), disabled: installHint === "installed" },
+    { kind: "rule" },
+    { kind: "label", label: "Help" },
+    { icon: <Keyboard size={15} />, label: "Keyboard shortcuts", hint: "?", onSelect: () => setShortcutsOpen(true) },
+  ];
+
   const batchSpan =
     currentBatchRecords.length > 1
       ? `#${currentBatchRecords[0].invoiceNumber}–${currentBatchRecords[currentBatchRecords.length - 1].invoiceNumber}`
@@ -1691,57 +2261,400 @@ export default function HomePage() {
         ? `#${currentBatchRecords[0].invoiceNumber}`
         : "";
 
+  // One form, two places: the Generate tab and the Generate window on History (never both at once).
+  const generateForm = (
+    <form className="card controls" onSubmit={handleGenerate}>
+      <fieldset className="fields" disabled={!canEdit}>
+        <div className="seg mode" role="group" aria-label="Single or batch">
+          <button type="button" aria-pressed={formMode === "single"} onClick={() => setFormMode("single")} title="One buyer">
+            <User size={14} /> Single
+          </button>
+          <button type="button" aria-pressed={formMode === "batch"} onClick={() => setFormMode("batch")} title="Several buyers, one prompt each">
+            <Users size={14} /> Batch
+          </button>
+        </div>
+
+        {formMode === "single" ? (
+          <div className="field">
+            <label className="lbl" htmlFor="buyer-name">
+              <User size={14} aria-hidden="true" /> Buyer name
+              <span className="meta">CAPS</span>
+            </label>
+            <div className="inp big">
+              <input
+                ref={nameRef}
+                id="buyer-name"
+                className="name-input"
+                value={name}
+                maxLength={200}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Name, then Enter"
+        enterKeyHint="go"
+                onChange={(e) => { lastEdit.current = Date.now(); setName(e.target.value.toUpperCase()); }}
+              />
+              <button
+                type="button"
+                className={`in-btn name-copy-btn ${flash === "name-single" ? "is-copied" : ""}`}
+                onClick={() => void copyName(name, "single")}
+                disabled={!normalizeName(name)}
+                title="Copy buyer name"
+                aria-label="Copy buyer name"
+              >
+                {flash === "name-single" ? <Check size={15} /> : <Copy size={15} />}
+              </button>
+              {name && (
+                <button
+                  type="button"
+                  className="in-btn"
+                  onClick={() => {
+                    setName("");
+                    nameRef.current?.focus();
+                  }}
+                  title="Clear"
+                  aria-label="Clear buyer name"
+                >
+                  <X size={15} />
+                </button>
+              )}
+              <button type="button" className="in-btn" onClick={() => void pasteName()} title="Paste from clipboard" aria-label="Paste buyer name">
+                <ClipboardPaste size={15} />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="field">
+            <label className="lbl" htmlFor="buyer-names">
+              <Users size={14} aria-hidden="true" /> Buyer names
+              <span className="meta num">
+                {detected.length} {detected.length === 1 ? "NAME" : "NAMES"} · {queue.length} SETS
+              </span>
+            </label>
+            <div className="names-wrap">
+              <textarea
+                ref={batchRef}
+                id="buyer-names"
+                className="names-input"
+                value={batchText}
+                spellCheck={false}
+                aria-label="Buyer names, one per line"
+                placeholder={"One name per line\n\nARUN KUMAR\nBALA PERERA\nCHITRA SILVA"}
+                onChange={(e) => { lastEdit.current = Date.now(); setBatchText(e.target.value); }}
+              />
+              <span className="names-actions">
+                <button type="button" className="in-btn" onClick={() => void pasteNames()} title="Paste a list of names from the clipboard" aria-label="Paste names from clipboard">
+                  <ClipboardPaste size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="in-btn"
+                  onClick={() => {
+                    setBatchText("");
+                    setTagDraft((current) => ({ ...current, buyers: [] }));
+                    batchRef.current?.focus();
+                  }}
+                  title="Clear the list"
+                  aria-label="Clear the name list"
+                  disabled={!batchText}
+                >
+                  <X size={14} />
+                </button>
+              </span>
+            </div>
+            <div className="names-foot" aria-live="polite">
+              {detected.length > 0 ? (
+                <>
+                  <span className="detected">
+                    {detected.map((entry, index) => (
+                      <span className="detected-chip" key={entry}>
+                        <b className="num">{index + 1}</b>
+                        <span className="detected-name">{entry}</span>
+                        <button type="button" className="tag-edit-control" disabled={!canEdit || busy} title={`Tags for ${entry}`} aria-label={`Tags for ${entry}`}
+                          onClick={() => setTagTarget({ kind: "buyer", name: entry })}>
+                          <Tag size={12} />{tagDraft.buyers.some((item) => item.name === entry) && <span className="buyer-tag-count">{tagDraft.buyers.find((item) => item.name === entry)?.tags.length}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          className={`name-copy-btn chip-copy ${flash === `name-batch-${entry}` ? "is-copied" : ""}`}
+                          onClick={() => void copyName(entry, `batch-${entry}`)}
+                          title={`Copy ${entry}`}
+                          aria-label={`Copy name ${entry}`}
+                        >
+                          {flash === `name-batch-${entry}` ? <Check size={13} /> : <Copy size={13} />}
+                        </button>
+                      </span>
+                    ))}
+                  </span>
+                </>
+              ) : (
+                <span className="names-hint">Type or paste names — commas, numbered lists and blank lines all work.</span>
+              )}
+            </div>
+            {detected.length > 0 && batchShort && (
+              <p className="hint warn">
+                {detected.length} names need {detected.length} eye values, {queue.length} left.{" "}
+                <button type="button" className="link" onClick={openQueue}>Add values</button>
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="tag-composer">
+          <span className="lbl"><Tag size={14} aria-hidden="true" /> Tags</span>
+          <TagCapsules tags={tagDraft[formMode]} colors={tagColors} action={tagDraft[formMode].length ? "Edit" : "Add tags"}
+            editLabel={formMode === "batch" ? "Edit shared batch tags" : "Edit tags for this buyer"}
+            onEdit={!busy && canEdit ? () => setTagTarget({ kind: "form", mode: formMode }) : undefined} />
+          {formMode === "batch" && <span className="tag-composer-meta">Every buyer in this batch</span>}
+        </div>
+
+        <div className="row2">
+          <div className="field">
+            <label className="lbl" htmlFor="prompt-date">
+              <CalendarDays size={14} aria-hidden="true" /> Date
+              <span className="meta num">{dates.invoice}</span>
+            </label>
+            <div className="inp">
+              <input
+                id="prompt-date"
+                type="date"
+                value={date}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  if (isValidDate(e.target.value)) updateSettings({ date: e.target.value });
+                }}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label className="lbl" htmlFor="invoice">
+              <Hash size={14} aria-hidden="true" /> Invoice
+              <span className="meta">AUTO +1</span>
+            </label>
+            <div className="inp">
+              <input
+                id="invoice"
+                className="num"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={MAX_INVOICE}
+                value={invoice}
+                onChange={(e) => changeInvoice(e.target.value)}
+                onKeyDown={settleOnEnter}
+              />
+              <button type="button" className="in-btn" onClick={() => stepInvoice(-1)} title="Invoice −1" aria-label="Decrease invoice number">
+                <span aria-hidden="true" className="minus">−</span>
+              </button>
+              <button type="button" className="in-btn" onClick={() => stepInvoice(1)} title="Invoice +1" aria-label="Increase invoice number">
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className={`eyes ${eyeEdit || !head ? "is-open" : ""}`}>
+          <div className="eyes-head">
+            <button type="button" role="switch" aria-checked={eyeEdit} className="switch-row eyes-toggle" onClick={toggleEyeEdit}
+              title={eyeEdit ? "Hide the eye values" : "Show and change the eye values this generation uses"}>
+              <span className="switch" aria-hidden="true" />
+              <span>Edit eye values</span>
+            </button>
+            <span className="eyes-actions">
+              {head?.isSample && <span className="eyes-sample" title="Only the built-in sample values are queued">sample</span>}
+              <span className={`count ${queue.length <= 3 ? "low" : ""}`}>{queue.length} left</span>
+              <button type="button" className="mini" onClick={openQueue}>
+                <Plus size={12} /> Add
+              </button>
+            </span>
+          </div>
+          {!head ? (
+            <div className="eyes-empty">
+              <span>Nothing queued</span>
+              <button type="button" className="btn primary" onClick={openQueue}>
+                <ClipboardPaste size={14} /> Paste values
+              </button>
+            </div>
+          ) : eyeEdit && (
+            <div className="eyes-list">
+              {eyeSets.map((entry, index) => {
+                const values = eyeDrafts[entry.id] ?? entry.prescription;
+                return (
+                  <EyeEditor
+                    key={entry.id}
+                    idPrefix={`eye-${entry.id}`}
+                    values={values}
+                    invalid={eyeDrafts[entry.id] ? invalidEyeFields(values) : []}
+                    caption={formMode === "batch" ? <><b className="num">{index + 1}</b><span>{detected[index] ?? "Next name"}</span></> : undefined}
+                    status={index === 0 ? (
+                      <span className={`eye-state ${eyeState}`}>
+                        {eyeState === "saving" ? "Saving…" : eyeState === "saved" ? "Saved" : eyeState === "error" ? "Not saved"
+                          : formMode === "batch" ? "Autosaves" : <>Used for <span className="num">#{invoice || "?"}</span></>}
+                      </span>
+                    ) : undefined}
+                    onChange={(field, value) => changeEye(entry.id, field, value)}
+                    onKeyDown={settleOnEnter}
+                  />
+                );
+              })}
+              {formMode === "batch" && detected.length > queue.length && <p className="eyes-more">Only {queue.length} sets are queued.</p>}
+            </div>
+          )}
+        </div>
+
+        <div className="field">
+          <label className="lbl" htmlFor="remark">
+            <Tag size={14} aria-hidden="true" /> Remark
+            <span className="meta">PROMPT 2</span>
+          </label>
+          <div className="inp">
+            <input
+              id="remark"
+              value={remark}
+              maxLength={150}
+              autoComplete="off"
+              placeholder="e.g. Photochromic"
+              onChange={(e) => { lastEdit.current = Date.now(); setRemark(e.target.value); }}
+              onBlur={() => {
+                if (remark.trim() && remark.trim() !== wsRef.current.settings.remark) updateSettings({ remark: remark.trim() });
+              }}
+              onKeyDown={settleOnEnter}
+            />
+            {remark.trim() && !presets.includes(remark.trim()) && (
+              <button type="button" className="in-btn" onClick={() => pinPreset()} title="Save as a preset button" aria-label="Save remark as preset">
+                <Plus size={15} />
+              </button>
+            )}
+          </div>
+          <div className="chips">
+            {presets.map((item) => (
+              <span key={item} className={`chip ${remark.trim() === item ? "active" : ""}`}>
+                <button
+                  type="button"
+                  className="chip-pick"
+                  aria-pressed={remark.trim() === item}
+                  onClick={() => {
+                    setRemark(item);
+                    updateSettings({ remark: item });
+                  }}
+                >
+                  {item}
+                </button>
+                {presets.length > 1 && (
+                  <button
+                    type="button"
+                    className="chip-x"
+                    onClick={() => updateSettings({ remarkPresets: presets.filter((preset) => preset !== item) })}
+                    title="Remove preset"
+                    aria-label={`Remove preset ${item}`}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </span>
+            ))}
+            <button
+              type="button"
+              className="remark-add"
+              onClick={() => {
+                setNewRemark("");
+                setRemarkAdding(true);
+                window.setTimeout(() => newRemarkRef.current?.focus(), 30);
+              }}
+              aria-label="Add remark"
+              disabled={presets.length >= 30}
+            >
+              <Plus size={13} /> Add remark
+            </button>
+          </div>
+          {remarkAdding && (
+            <div className="remark-creator">
+              <input
+                ref={newRemarkRef}
+                value={newRemark}
+                onChange={(event) => setNewRemark(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") { event.preventDefault(); pinPreset(newRemark); }
+                  if (event.key === "Escape") { event.preventDefault(); setRemarkAdding(false); setNewRemark(""); }
+                }}
+                maxLength={150}
+                placeholder="Type a new remark"
+                aria-label="New remark"
+                autoComplete="off"
+              />
+              <button type="button" className="mini remark-save" onClick={() => pinPreset(newRemark)} disabled={!newRemark.trim()}><Check size={13} /> Save</button>
+              <button type="button" className="in-btn" onClick={() => { setRemarkAdding(false); setNewRemark(""); }} aria-label="Cancel adding remark" title="Cancel"><X size={14} /></button>
+            </div>
+          )}
+        </div>
+
+        <button type="submit" className="btn primary go" disabled={busy || (formMode === "batch" && !batchReady)}>
+          {busy ? <LoaderCircle size={16} className="spin" /> : formMode === "batch" ? <Users size={16} /> : <Zap size={16} />}
+          {formMode === "batch" ? (
+            <span>
+              Generate <span className="num">{detected.length || "0"}</span> {detected.length === 1 ? "prompt" : "prompts"}
+            </span>
+          ) : (
+            <span>
+              Generate <span className="num">#{invoice || "?"}</span>
+            </span>
+          )}
+          {formMode === "single" && <span className="kbd" aria-hidden="true">↵</span>}
+        </button>
+
+        {formMode === "single" ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoCopy}
+            className="switch-row"
+            onClick={() => {
+              savePrefs({ autoCopy: !autoCopy });
+              setAutoCopy(!autoCopy);
+            }}
+          >
+            <span className="switch" aria-hidden="true" />
+            <span>Auto-copy prompt 1</span>
+          </button>
+        ) : (
+          <p className="hint">Name 1 uses the first eye values, name 2 the next, and so on.</p>
+        )}
+      </fieldset>
+    </form>
+  );
+
   return (
     <div className="app">
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true"><Glasses size={17} /></span>
-            <span>Prompt Gen</span>
-          </div>
-          <nav className="tabs" aria-label="Views">
-            <button type="button" className="tab" aria-current={tab === "generate" ? "page" : undefined} onClick={() => setTab("generate")}>
-              <Zap size={15} aria-hidden="true" />
-              <span className="tab-label">Generate</span>
-            </button>
-            <button type="button" className="tab" aria-current={tab === "queue" ? "page" : undefined} onClick={openQueue}>
-              <Layers3 size={15} aria-hidden="true" />
-              <span className="tab-label">Queue</span>
-              {mode !== "loading" && <span className={`count ${queue.length <= 3 ? "low" : ""}`}>{queue.length}</span>}
-            </button>
-            <button type="button" className="tab" aria-current={tab === "history" ? "page" : undefined} onClick={() => setTab("history")} title="History · search with Ctrl+K">
-              <History size={15} aria-hidden="true" />
-              <span className="tab-label">History</span>
-              {mode !== "loading" && <span className="count">{history.length}</span>}
-            </button>
-          </nav>
+          {/* Phones show the current view's name here; the tabs themselves live in the bottom bar. */}
+          <h1 className="view-title">{tab === "generate" ? "Generate" : tab === "queue" ? "Queue" : "History"}</h1>
+          <ViewTabs tab={tab} onChange={changeTab} queueCount={queue.length} historyCount={activeHistory.length} loading={mode === "loading"} placement="top" />
         </div>
 
         <div className="topbar-right">
-          {mode === "offline" ? (
-            <button type="button" className="pill alert" onClick={() => setSyncOpen(true)} aria-label="Shared database unavailable" title="Connect shared database">
-              <RefreshCw size={13} aria-hidden="true" />
-              <span>Offline · Retry</span>
-            </button>
-          ) : (
-            <button type="button" className="pill" onClick={() => setSyncOpen(true)} title={mode === "db" ? "Shared across devices. Click for details" : "This browser only"}>
-              {mode === "db" ? <Database size={13} aria-hidden="true" /> : <HardDrive size={13} aria-hidden="true" />}
-              <span>{mode === "loading" ? "Loading" : mode === "db" ? "Shared" : "Local only"}</span>
+          {tab === "history" && (
+            <button type="button" className="btn primary quick-trigger" onClick={openQuick} disabled={mode === "loading"} aria-haspopup="dialog"
+              title="Generate a prompt without leaving History (G)" aria-label="Generate a prompt here">
+              <Zap size={15} aria-hidden="true" /><span>New prompt</span>
             </button>
           )}
+          <InstallButton />
+          <button type="button" className={`conn-pill ${mode === "offline" ? "is-offline" : mode === "db" ? "is-shared" : mode === "loading" ? "is-loading" : "is-local"}`}
+            onClick={() => setSyncOpen(true)}
+            title={mode === "offline" ? "Shared database unavailable. Click to reconnect." : mode === "db" ? "Shared across devices. Click for details." : mode === "loading" ? "Loading…" : "Saved in this browser only. Click to share across devices."}
+            aria-label={mode === "offline" ? "Offline. Shared database unavailable" : mode === "db" ? "Shared storage connected" : mode === "loading" ? "Loading" : "Local only storage"}>
+            <span className="conn-dot" aria-hidden="true" />
+            {mode === "db" ? <Database size={13} aria-hidden="true" /> : mode === "offline" ? <Cloud size={13} aria-hidden="true" /> : <HardDrive size={13} aria-hidden="true" />}
+            <span className="conn-text">{mode === "loading" ? "Loading" : mode === "db" ? "Shared" : mode === "offline" ? "Offline" : "Local only"}</span>
+          </button>
           <button type="button" className={`icon-btn refresh-btn ${refreshing ? "is-spinning" : ""}`} onClick={() => void manualRefresh()} disabled={refreshing} title="Refresh data (R)" aria-label="Refresh data" aria-busy={refreshing}>
             <RefreshCw size={15} />
           </button>
-          <button type="button" className="icon-btn" onClick={() => setSyncOpen(true)} title="Shared workspace" aria-label="Shared workspace"><Cloud size={15} /></button>
-          <button type="button" className="icon-btn" onClick={() => void exportBackup()} disabled={mode === "loading"} title="Download backup file" aria-label="Download backup file">
-            <Download size={15} />
-          </button>
-          <button type="button" className="icon-btn" onClick={() => fileRef.current?.click()} disabled={!canEdit || busy} title="Restore from backup file" aria-label="Restore from backup file">
-            <Upload size={15} />
-          </button>
+          <ActionMenu label="More options" triggerClassName="icon-btn" trigger={<MoreHorizontal size={16} />} items={topMenu} />
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={importBackup} />
         </div>
       </header>
+      <ViewTabs tab={tab} onChange={changeTab} queueCount={queue.length} historyCount={activeHistory.length} loading={mode === "loading"} placement="bottom" />
 
       <main className="main">
         {mode === "loading" ? (
@@ -1761,405 +2674,49 @@ export default function HomePage() {
 
             {tab === "generate" && (
               <div className="gen">
-                <form className="card controls" onSubmit={handleGenerate}>
-                  <fieldset className="fields" disabled={!canEdit}>
-                    <div className="seg mode" role="group" aria-label="Single or batch">
-                      <button type="button" aria-pressed={formMode === "single"} onClick={() => setFormMode("single")} title="One buyer">
-                        <User size={14} /> Single
-                      </button>
-                      <button type="button" aria-pressed={formMode === "batch"} onClick={() => setFormMode("batch")} title="Several buyers, one prompt each">
-                        <Users size={14} /> Batch
-                      </button>
-                    </div>
-
-                    {formMode === "single" ? (
-                      <div className="field">
-                        <label className="lbl" htmlFor="buyer-name">
-                          <User size={14} aria-hidden="true" /> Buyer name
-                          <span className="meta">CAPS</span>
-                        </label>
-                        <div className="inp big">
-                          <input
-                            ref={nameRef}
-                            id="buyer-name"
-                            className="name-input"
-                            value={name}
-                            maxLength={200}
-                            autoComplete="off"
-                            spellCheck={false}
-                            placeholder="Name, then Enter"
-                            onChange={(e) => { lastEdit.current = Date.now(); setName(e.target.value.toUpperCase()); }}
-                          />
-                          <button
-                            type="button"
-                            className={`in-btn name-copy-btn ${flash === "name-single" ? "is-copied" : ""}`}
-                            onClick={() => void copyName(name, "single")}
-                            disabled={!normalizeName(name)}
-                            title="Copy buyer name"
-                            aria-label="Copy buyer name"
-                          >
-                            {flash === "name-single" ? <Check size={15} /> : <Copy size={15} />}
-                          </button>
-                          {name && (
-                            <button
-                              type="button"
-                              className="in-btn"
-                              onClick={() => {
-                                setName("");
-                                nameRef.current?.focus();
-                              }}
-                              title="Clear"
-                              aria-label="Clear buyer name"
-                            >
-                              <X size={15} />
-                            </button>
-                          )}
-                          <button type="button" className="in-btn" onClick={() => void pasteName()} title="Paste from clipboard" aria-label="Paste buyer name">
-                            <ClipboardPaste size={15} />
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="field">
-                        <label className="lbl" htmlFor="buyer-names">
-                          <Users size={14} aria-hidden="true" /> Buyer names
-                          <span className="meta num">
-                            {detected.length} {detected.length === 1 ? "NAME" : "NAMES"} · {queue.length} SETS
-                          </span>
-                        </label>
-                        <div className="names-wrap">
-                          <textarea
-                            ref={batchRef}
-                            id="buyer-names"
-                            className="names-input"
-                            value={batchText}
-                            spellCheck={false}
-                            aria-label="Buyer names, one per line"
-                            placeholder={"One name per line\n\nARUN KUMAR\nBALA PERERA\nCHITRA SILVA"}
-                            onChange={(e) => { lastEdit.current = Date.now(); setBatchText(e.target.value); }}
-                          />
-                          <span className="names-actions">
-                            <button type="button" className="in-btn" onClick={() => void pasteNames()} title="Paste a list of names from the clipboard" aria-label="Paste names from clipboard">
-                              <ClipboardPaste size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="in-btn"
-                              onClick={() => {
-                                setBatchText("");
-                                setTagDraft((current) => ({ ...current, buyers: [] }));
-                                batchRef.current?.focus();
-                              }}
-                              title="Clear the list"
-                              aria-label="Clear the name list"
-                              disabled={!batchText}
-                            >
-                              <X size={14} />
-                            </button>
-                          </span>
-                        </div>
-                        <div className="names-foot" aria-live="polite">
-                          {detected.length > 0 ? (
-                            <>
-                              <span className="detected">
-                                {detected.map((entry, index) => (
-                                  <span className="detected-chip" key={entry}>
-                                    <b className="num">{index + 1}</b>
-                                    <span className="detected-name">{entry}</span>
-                                    <button type="button" className="tag-edit-control" disabled={!canEdit || busy} title={`Tags for ${entry}`} aria-label={`Tags for ${entry}`}
-                                      onClick={() => setTagTarget({ kind: "buyer", name: entry })}>
-                                      <Tag size={12} />{tagDraft.buyers.some((item) => item.name === entry) && <span className="buyer-tag-count">{tagDraft.buyers.find((item) => item.name === entry)?.tags.length}</span>}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className={`name-copy-btn chip-copy ${flash === `name-batch-${entry}` ? "is-copied" : ""}`}
-                                      onClick={() => void copyName(entry, `batch-${entry}`)}
-                                      title={`Copy ${entry}`}
-                                      aria-label={`Copy name ${entry}`}
-                                    >
-                                      {flash === `name-batch-${entry}` ? <Check size={13} /> : <Copy size={13} />}
-                                    </button>
-                                  </span>
-                                ))}
-                              </span>
-                            </>
-                          ) : (
-                            <span className="names-hint">Type or paste names — commas, numbered lists and blank lines all work.</span>
-                          )}
-                        </div>
-                        {detected.length > 0 && batchShort && (
-                          <p className="hint warn">
-                            {detected.length} names need {detected.length} eye values, {queue.length} left.{" "}
-                            <button type="button" className="link" onClick={openQueue}>Add values</button>
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="tag-composer">
-                      <span className="lbl"><Tag size={14} aria-hidden="true" /> Tags</span>
-                      <TagCapsules tags={tagDraft[formMode]} colors={tagColors} action={tagDraft[formMode].length ? "Edit" : "Add tags"}
-                        editLabel={formMode === "batch" ? "Edit shared batch tags" : "Edit tags for this buyer"}
-                        onEdit={!busy && canEdit ? () => setTagTarget({ kind: "form", mode: formMode }) : undefined} />
-                      {formMode === "batch" && <span className="tag-composer-meta">Every buyer in this batch</span>}
-                    </div>
-
-                    <div className="row2">
-                      <div className="field">
-                        <label className="lbl" htmlFor="prompt-date">
-                          <CalendarDays size={14} aria-hidden="true" /> Date
-                          <span className="meta num">{dates.invoice}</span>
-                        </label>
-                        <div className="inp">
-                          <input
-                            id="prompt-date"
-                            type="date"
-                            value={date}
-                            onChange={(e) => {
-                              setDate(e.target.value);
-                              if (isValidDate(e.target.value)) updateSettings({ date: e.target.value });
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <div className="field">
-                        <label className="lbl" htmlFor="invoice">
-                          <Hash size={14} aria-hidden="true" /> Invoice
-                          <span className="meta">AUTO +1</span>
-                        </label>
-                        <div className="inp">
-                          <input
-                            id="invoice"
-                            className="num"
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            max={MAX_INVOICE}
-                            value={invoice}
-                            onChange={(e) => changeInvoice(e.target.value)}
-                            onKeyDown={settleOnEnter}
-                          />
-                          <button type="button" className="in-btn" onClick={() => stepInvoice(-1)} title="Invoice −1" aria-label="Decrease invoice number">
-                            <span aria-hidden="true" className="minus">−</span>
-                          </button>
-                          <button type="button" className="in-btn" onClick={() => stepInvoice(1)} title="Invoice +1" aria-label="Increase invoice number">
-                            <Plus size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="eyes">
-                      <div className="eyes-head">
-                        <span className="lbl">
-                          <Eye size={14} aria-hidden="true" /> {formMode === "batch" ? "Eye values in order" : "Next eye values"}
-                        </span>
-                        <span className="eyes-actions">
-                          <span className={`count ${queue.length <= 3 ? "low" : ""}`}>{queue.length} left</span>
-                          <button type="button" className="mini" onClick={openQueue}>
-                            <Plus size={12} /> Add
-                          </button>
-                        </span>
-                      </div>
-                      {head ? (
-                        <table className="eye-table num">
-                          <thead>
-                            <tr>
-                              <th scope="col"><span className="sr-only">Eye</span></th>
-                              <th scope="col">SPH</th>
-                              <th scope="col">CYL</th>
-                              <th scope="col">AXIS</th>
-                              <th scope="col">P.D</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr>
-                              <td>R/E</td>
-                              <td>{head.prescription.right.sph}</td>
-                              <td>{head.prescription.right.cyl}</td>
-                              <td>{head.prescription.right.axis}</td>
-                              <td>{head.prescription.pd}</td>
-                            </tr>
-                            <tr>
-                              <td>L/E</td>
-                              <td>{head.prescription.left.sph}</td>
-                              <td>{head.prescription.left.cyl}</td>
-                              <td>{head.prescription.left.axis}</td>
-                              <td className="dim">{head.isSample ? "sample" : ""}</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      ) : (
-                        <div className="eyes-empty">
-                          <span>Nothing queued</span>
-                          <button type="button" className="btn primary" onClick={openQueue}>
-                            <ClipboardPaste size={14} /> Paste values
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="field">
-                      <label className="lbl" htmlFor="remark">
-                        <Tag size={14} aria-hidden="true" /> Remark
-                        <span className="meta">PROMPT 2</span>
-                      </label>
-                      <div className="inp">
-                        <input
-                          id="remark"
-                          value={remark}
-                          maxLength={150}
-                          autoComplete="off"
-                          placeholder="e.g. Photochromic"
-                          onChange={(e) => { lastEdit.current = Date.now(); setRemark(e.target.value); }}
-                          onBlur={() => {
-                            if (remark.trim() && remark.trim() !== wsRef.current.settings.remark) updateSettings({ remark: remark.trim() });
-                          }}
-                          onKeyDown={settleOnEnter}
-                        />
-                        {remark.trim() && !presets.includes(remark.trim()) && (
-                          <button type="button" className="in-btn" onClick={() => pinPreset()} title="Save as a preset button" aria-label="Save remark as preset">
-                            <Plus size={15} />
-                          </button>
-                        )}
-                      </div>
-                      <div className="chips">
-                        {presets.map((item) => (
-                          <span key={item} className={`chip ${remark.trim() === item ? "active" : ""}`}>
-                            <button
-                              type="button"
-                              className="chip-pick"
-                              aria-pressed={remark.trim() === item}
-                              onClick={() => {
-                                setRemark(item);
-                                updateSettings({ remark: item });
-                              }}
-                            >
-                              {item}
-                            </button>
-                            {presets.length > 1 && (
-                              <button
-                                type="button"
-                                className="chip-x"
-                                onClick={() => updateSettings({ remarkPresets: presets.filter((preset) => preset !== item) })}
-                                title="Remove preset"
-                                aria-label={`Remove preset ${item}`}
-                              >
-                                <X size={12} />
-                              </button>
-                            )}
-                          </span>
-                        ))}
-                        <button
-                          type="button"
-                          className="remark-add"
-                          onClick={() => {
-                            setNewRemark("");
-                            setRemarkAdding(true);
-                            window.setTimeout(() => newRemarkRef.current?.focus(), 30);
-                          }}
-                          aria-label="Add remark"
-                          disabled={presets.length >= 30}
-                        >
-                          <Plus size={13} /> Add remark
-                        </button>
-                      </div>
-                      {remarkAdding && (
-                        <div className="remark-creator">
-                          <input
-                            ref={newRemarkRef}
-                            value={newRemark}
-                            onChange={(event) => setNewRemark(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") { event.preventDefault(); pinPreset(newRemark); }
-                              if (event.key === "Escape") { event.preventDefault(); setRemarkAdding(false); setNewRemark(""); }
-                            }}
-                            maxLength={150}
-                            placeholder="Type a new remark"
-                            aria-label="New remark"
-                            autoComplete="off"
-                          />
-                          <button type="button" className="mini remark-save" onClick={() => pinPreset(newRemark)} disabled={!newRemark.trim()}><Check size={13} /> Save</button>
-                          <button type="button" className="in-btn" onClick={() => { setRemarkAdding(false); setNewRemark(""); }} aria-label="Cancel adding remark" title="Cancel"><X size={14} /></button>
-                        </div>
-                      )}
-                    </div>
-
-                    <button type="submit" className="btn primary go" disabled={busy || (formMode === "batch" && !batchReady)}>
-                      {busy ? <LoaderCircle size={16} className="spin" /> : formMode === "batch" ? <Users size={16} /> : <Zap size={16} />}
-                      {formMode === "batch" ? (
-                        <span>
-                          Generate <span className="num">{detected.length || "0"}</span> {detected.length === 1 ? "prompt" : "prompts"}
-                        </span>
-                      ) : (
-                        <span>
-                          Generate <span className="num">#{invoice || "?"}</span>
-                        </span>
-                      )}
-                      {formMode === "single" && <span className="kbd" aria-hidden="true">↵</span>}
-                    </button>
-
-                    {formMode === "single" ? (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autoCopy}
-                        className="switch-row"
-                        onClick={() => {
-                          savePrefs({ autoCopy: !autoCopy });
-                          setAutoCopy(!autoCopy);
-                        }}
-                      >
-                        <span className="switch" aria-hidden="true" />
-                        <span>Auto-copy prompt 1</span>
-                      </button>
-                    ) : (
-                      <p className="hint">Name 1 uses the first eye values, name 2 the next, and so on.</p>
-                    )}
-                  </fieldset>
-                </form>
+                {generateForm}
 
                 <section className="out" aria-label="Prompts">
                   {formMode === "single" ? (
                     <>
                       <div className="out-bar">
                         <div className="out-bar-main">
-                        <div className={`status ${result ? "ready status-with-tags" : ""}`} role="status">
-                          {result ? (
+                        <div className={`status ${shownResult ? "ready status-with-tags" : ""}`} role="status">
+                          {shownResult ? (
                             <>
                               <Check size={15} aria-hidden="true" />
                               <span className="invoice-tag-group">
-                                <span className="num">#{result.invoiceNumber}</span>
-                                <TagCapsules tags={result.tags ?? []} colors={tagColors} limit={2} editLabel={`Edit tags for invoice ${result.invoiceNumber}`}
-                                  onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: result.id }) : undefined} />
+                                <span className="num">#{shownResult.invoiceNumber}</span>
+                                <TagCapsules tags={shownResult.tags ?? []} colors={tagColors} limit={2} editLabel={`Edit tags for invoice ${shownResult.invoiceNumber}`}
+                                  onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: shownResult.id }) : undefined} />
                               </span>
-                              {editingId === result.id ? (
+                              {editingId === shownResult.id ? (
                                 <NameEditor
-                                  id={result.id}
+                                  id={shownResult.id}
                                   value={editingName}
                                   onChange={setEditingName}
-                                  onSave={() => void saveEditName(result.id)}
+                                  onSave={() => void saveEditName(shownResult.id)}
                                   onCancel={() => setEditingId(null)}
                                   compact
                                 />
                               ) : (
                                 <>
-                                  <span className="status-name">{result.name}</span>
+                                  <span className="status-name">{shownResult.name}</span>
                                   <button
                                     type="button"
-                                    className={`status-name-copy ${flash === `name-result-${result.id}` ? "is-copied" : ""}`}
-                                    onClick={() => void copyName(result.name, `result-${result.id}`)}
-                                    aria-label={`Copy name ${result.name}`}
+                                    className={`status-name-copy ${flash === `name-result-${shownResult.id}` ? "is-copied" : ""}`}
+                                    onClick={() => void copyName(shownResult.name, `result-${shownResult.id}`)}
+                                    aria-label={`Copy name ${shownResult.name}`}
                                     title="Copy name"
                                   >
-                                    {flash === `name-result-${result.id}` ? <Check size={13} /> : <Copy size={13} />}
+                                    {flash === `name-result-${shownResult.id}` ? <Check size={13} /> : <Copy size={13} />}
                                   </button>
                                   <button
                                     type="button"
                                     className="status-name-copy"
-                                    onClick={() => startEditName(result)}
+                                    onClick={() => startEditName(shownResult)}
                                     disabled={!canEdit || busy}
-                                    aria-label={`Edit name ${result.name}`}
+                                    aria-label={`Edit name ${shownResult.name}`}
                                     title="Edit name and rebuild prompts"
                                   >
                                     <Pencil size={13} />
@@ -2169,25 +2726,30 @@ export default function HomePage() {
                               )}
                             </>
                           ) : (
-                            <span>Preview</span>
+                            <span>{previewNext ? <>Live preview · next <span className="num">#{invoice || "?"}</span></> : "Preview"}</span>
                           )}
                         </div>
-                        {result && <WorkStatus item={result} onToggle={setWorkStatus} />}
+                        {shownResult && <WorkStatus item={shownResult} onToggle={setWorkStatus} />}
+                        {previewNext && result && (
+                          <button type="button" className="mini" onClick={() => setPreviewNext(false)} title="Back to the last generated prompts">
+                            Show <span className="num">#{result.invoiceNumber}</span>
+                          </button>
+                        )}
                         </div>
-                        {canUndo && (
+                        {canUndo && shownResult && (
                           <button type="button" className="btn" disabled={busy} onClick={() => void handleUndo()} title="Take back this generation: restores its eye values and invoice number">
                             <Undo2 size={15} /> Undo
                           </button>
                         )}
                       </div>
 
-                      <div className={`out-cards ${result?.done ? "is-complete" : ""}`}>
+                      <div className={`out-cards ${shownResult?.done ? "is-complete" : ""}`}>
                         <PromptCard
                           step={1}
                           title="Invoice"
                           tag="no P.D"
                           text={shown.promptOne}
-                          ready={result !== null}
+                          ready={shownResult !== null}
                           copied={isCopied("p1")}
                           next={nextCopy === "p1"}
                           onCopy={() => void copyPrompt("p1")}
@@ -2197,7 +2759,7 @@ export default function HomePage() {
                           title="Prescription"
                           tag="P.D + remark"
                           text={shown.promptTwo}
-                          ready={result !== null}
+                          ready={shownResult !== null}
                           copied={isCopied("p2")}
                           next={nextCopy === "p2"}
                           onCopy={() => void copyPrompt("p2")}
@@ -2233,20 +2795,28 @@ export default function HomePage() {
                       <section className="card batch-card" aria-label="Batch results">
                         <BatchActions scopeLabel="Select all in batch" scopeCount={scopeIds.length} scopeSelected={scopeSelected}
                           selectedCount={selectedRecords.length} saving={bulkSaving || tagSaving} canChange={canEdit && !busy} copied={flash?.startsWith("selected-") ? flash.slice(9) : null}
-                          mode={selectionMode} batchCount={currentBatchRecords.length} batches={batches} selectedBatchId={currentBatch?.id ?? null} onBatchChange={chooseBatch} onModeChange={changeSelectionMode}
-                          onScope={(checked) => { setSelectionMode("custom"); setSelectedIds((current) => setScopeSelection(current, scopeIds, checked)); }}
-                          onClear={clearSelection} onCopy={(kind) => void copySelected(kind)} onCreateBatch={() => void createBatchFromSelection()}
-                          onStatus={(patch) => updateRecords(selectedRecords.map((item) => item.id), patch, true)}
+                          onScope={(checked) => setBatchSelectedIds((current) => setScopeSelection(current, scopeIds, checked))}
+                          onClear={clearSelection} onCopy={(kind) => void copySelected(kind)}
+                          onStatus={handleBulkStatus} aiSelectedCount={aiSelectedCount} doneSelectedCount={doneSelectedCount} paidSelectedCount={paidSelectedCount}
                           onTags={openBulkTagEditor}
+                          onArchive={() => archiveRecords(selectedRecords.map((item) => item.id), true)}
                           onExport={exportSelected} onDelete={() => void deleteSelected()} />
-                        <ul className="batch-list">
+                        <ul className={`batch-list ${dragSelecting === "batch" ? "is-drag-selecting" : ""}`}
+                          tabIndex={0} aria-label="Generated batch records"
+                          onKeyDown={(event) => handleSelectionKey(event, "batch", visibleBatchIds)}
+                          onPointerDown={(event) => startSelectionDrag(event, "batch", visibleBatchIds)}
+                          onPointerMove={moveSelectionDrag} onPointerUp={finishSelectionDrag}
+                          onPointerCancel={(event) => endSelectionDrag(event.pointerId)}
+                          onLostPointerCapture={(event) => endSelectionDrag(event.pointerId)}>
                           {currentBatchRecords.map((item, index) => {
                             const open = expanded === item.id;
                             return (
-                              <li className={`batch-item ${item.done ? "is-complete" : ""} ${activeSelection.has(item.id) ? "is-selected" : ""}`} key={item.id}>
+                              <li className={`batch-item ${item.done ? "is-complete" : ""} ${activeSelection.has(item.id) ? "is-selected" : ""}`} data-select-id={item.id} key={item.id}>
                                 <div className="batch-line">
                                   <label className="bulk-row-label"><input type="checkbox" className="bulk-checkbox" checked={activeSelection.has(item.id)} disabled={busy}
-                                    onChange={(event) => toggleSelection(item.id, event.target.checked)} aria-label={`Select invoice ${item.invoiceNumber}, ${item.name}`} /></label>
+                                    onPointerDown={(event) => { checkboxClickRef.current = { id: item.id, scope: "batch", shift: event.shiftKey }; }}
+                                    onChange={(event) => handleCheckboxChange(event, item.id, "batch")}
+                                    aria-label={`Select invoice ${item.invoiceNumber}, ${item.name}`} /></label>
                                   <button
                                     type="button"
                                     className="batch-open"
@@ -2473,16 +3043,11 @@ export default function HomePage() {
                     </select>}
                     <span className="result-count" aria-live="polite">
                       {filtersActive ? (
-                        <><span className="num">{filteredHistory.length}</span> of <span className="num">{historyForSearch.length}</span></>
+                        <><span className="num">{filteredHistory.length}</span> of <span className="num">{historyView === "archive" ? history.length : activeHistory.length}</span></>
                       ) : (
                         <><span className="num">{searchResult.total}</span> {searchResult.total === 1 ? "record" : "records"}</>
                       )}
                     </span>
-                    {history.length > 0 && (
-                      <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void removeHistory()}>
-                        <Trash2 size={14} /> Clear all
-                      </button>
-                    )}
                   </div>
                 </header>
 
@@ -2523,35 +3088,50 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <BatchActions scopeLabel="Select all matching" scopeCount={scopeIds.length} scopeSelected={scopeSelected}
+                <BatchActions scopeLabel={historyView === "batch" ? "Select all in batch" : historyView === "archive" ? "Select all archived" : "Select all matching"} scopeCount={scopeIds.length} scopeSelected={scopeSelected}
                   selectedCount={selectedRecords.length} saving={bulkSaving || tagSaving} canChange={canEdit && !busy} copied={flash?.startsWith("selected-") ? flash.slice(9) : null}
-                  mode={selectionMode} batchCount={currentBatchRecords.length} batches={batches} selectedBatchId={currentBatch?.id ?? null} onBatchChange={chooseBatch} onModeChange={changeSelectionMode}
-                  onScope={(checked) => { setSelectionMode("custom"); setSelectedIds((current) => setScopeSelection(current, scopeIds, checked)); }}
+                  view={historyView} onViewChange={changeHistoryView} batches={batches} archivedCount={archivedHistory.length} selectedBatchId={historyBatch?.id ?? null} onBatchChange={chooseBatch}
+                  canSaveBatch={historyView === "all"}
+                  onScope={(checked) => setSelectedIds((current) => setScopeSelection(current, scopeIds, checked))}
                   onClear={clearSelection} onCopy={(kind) => void copySelected(kind)} onCreateBatch={() => void createBatchFromSelection()}
-                  onStatus={(patch) => updateRecords(selectedRecords.map((item) => item.id), patch, true)}
+                  onStatus={handleBulkStatus} aiSelectedCount={aiSelectedCount} doneSelectedCount={doneSelectedCount} paidSelectedCount={paidSelectedCount}
                   onTags={openBulkTagEditor}
+                  onArchive={() => archiveRecords(selectedRecords.map((item) => item.id), historyView !== "archive")}
                   onExport={exportSelected} onDelete={() => void deleteSelected()} />
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th scope="col" className="bulk-select-cell"><span className="sr-only">Select</span></th>
-                        <th scope="col">Invoice</th>
-                        <th scope="col">Buyer</th>
-                        <th scope="col">Invoice date</th>
-                        <th scope="col">Remark</th>
-                        <th scope="col">Status</th>
-                        <th scope="col"><span className="sr-only">Actions</span></th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                <div className={`hist-list ${dragSelecting === "history" ? "is-drag-selecting" : ""}`}
+                  role="table" tabIndex={0} aria-label="Saved invoices" aria-rowcount={filteredHistory.length}
+                  onKeyDown={(event) => handleSelectionKey(event, "history", visibleHistoryIds)}
+                  onPointerDown={(event) => startSelectionDrag(event, "history", visibleHistoryIds)}
+                  onPointerMove={moveSelectionDrag} onPointerUp={finishSelectionDrag}
+                  onPointerCancel={(event) => endSelectionDrag(event.pointerId)}
+                  onLostPointerCapture={(event) => endSelectionDrag(event.pointerId)}>
+                  <div className="hist-head" role="row">
+                    <span className="hist-check" role="columnheader"><span className="sr-only">Select</span></span>
+                    <span className="hist-invoice" role="columnheader">Invoice</span>
+                    <span className="hist-buyer" role="columnheader">Buyer</span>
+                    <span className="hist-meta" role="presentation">
+                      <span className="hist-date" role="columnheader">Invoice date</span>
+                      <span className="hist-remark" role="columnheader">Remark</span>
+                    </span>
+                    <span className="hist-status" role="columnheader">Status</span>
+                    <span className="hist-copy" role="columnheader">Copy</span>
+                    <span className="hist-more" role="columnheader"><span className="sr-only">More actions</span></span>
+                  </div>
                       {filteredHistory.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="empty">
-                            {history.length === 0 ? (
-                              "Nothing generated yet."
-                            ) : selectionMode === "batch" && !currentBatch ? (
-                              <div className="empty-search"><Users size={20} aria-hidden="true" /><strong>{batches.length ? "Choose another saved batch" : "No saved batches found"}</strong><span>{batches.length ? "This batch was removed or no longer has any records." : "Choose Custom, select older records and save them as a batch."}</span></div>
+                        <div className="hist-empty" role="row">
+                          <div className="empty" role="cell">
+                            {historyView === "archive" && archivedHistory.length === 0 ? (
+                              <div className="empty-search"><Archive size={20} aria-hidden="true" /><strong>Archive is empty</strong><span>Archive invoices to keep them without cluttering History. You can restore them here later.</span>
+                                <button type="button" className="btn" onClick={() => changeHistoryView("all")}>Show all records</button></div>
+                            ) : history.length === 0 ? (
+                              <div className="empty-search"><Zap size={20} aria-hidden="true" /><strong>Nothing generated yet</strong><span>Generated invoices appear here with their prompts, status and notes.</span>
+                                <button type="button" className="btn" onClick={() => setTab("generate")}><Zap size={14} /> Go to Generate</button></div>
+                            ) : historyView === "all" && activeHistory.length === 0 ? (
+                              <div className="empty-search"><Archive size={20} aria-hidden="true" /><strong>No active invoices</strong><span>Your invoices are safe in Archive.</span>
+                                <button type="button" className="btn" onClick={() => changeHistoryView("archive")}>View archive</button></div>
+                            ) : historyView === "batch" && !historyBatch ? (
+                              <div className="empty-search"><Users size={20} aria-hidden="true" /><strong>{batches.length ? "Choose another saved batch" : "No saved batches found"}</strong><span>{batches.length ? "This batch was removed or no longer has any records." : "Switch to All records, select older records and save them as a batch."}</span>
+                                <button type="button" className="btn" onClick={() => changeHistoryView("all")}>Show all records</button></div>
                             ) : (
                               <div className="empty-search">
                                 <Search size={20} aria-hidden="true" />
@@ -2562,23 +3142,39 @@ export default function HomePage() {
                                 </button>
                               </div>
                             )}
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       ) : (
-                        filteredHistory.slice(0, historyShown).map(({ item, name: nameRanges, remark: remarkRanges, note: noteRanges, invoice: invoiceRanges, dateHit }) => (
+                        filteredHistory.slice(0, historyShown).map(({ item, name: nameRanges, remark: remarkRanges, note: noteRanges, invoice: invoiceRanges, dateHit }) => {
+                          const selected = activeSelection.has(item.id);
+                          const expanded = activityId === item.id || openNoteId === item.id;
+                          const rowMenu: MenuItem[] = [
+                            { icon: <ArrowUpRight size={15} />, label: "Open prompts", onSelect: () => openPrompts(item) },
+                            { icon: <Copy size={15} />, label: "Copy buyer name", onSelect: () => void copyName(item.name, `history-${item.id}`) },
+                            { kind: "rule" },
+                            { icon: <Pencil size={15} />, label: "Edit name…", hint: "rebuilds prompts", onSelect: () => startEditName(item), disabled: !canEdit || busy },
+                            { icon: <Tag size={15} />, label: item.tags?.length ? "Edit tags…" : "Add tags…", onSelect: () => setTagTarget({ kind: "record", id: item.id }), disabled: !canEdit || busy },
+                            { icon: <StickyNote size={15} />, label: item.note ? "Edit note" : "Add note", onSelect: () => toggleNote(item), active: openNoteId === item.id },
+                            { icon: <Clock3 size={15} />, label: "Activity log", onSelect: () => setActivityId((id) => id === item.id ? null : item.id), active: activityId === item.id },
+                            ...(item.batchId && !item.archived ? [{ icon: <Users size={15} />, label: "Show its batch", onSelect: () => chooseBatch(item.batchId!) } satisfies MenuItem] : []),
+                            { kind: "rule" },
+                            { icon: item.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />, label: item.archived ? "Restore to History" : "Archive invoice", onSelect: () => archiveRecords([item.id], !item.archived), disabled: busy || !canEdit || bulkSaving || tagSaving },
+                            { icon: <Trash2 size={15} />, label: "Delete permanently…", onSelect: () => void removeHistory(item.id), danger: true, disabled: busy || !canEdit },
+                          ];
+                          return (
                           <Fragment key={item.id}>
-                          <tr className={`history-row ${item.done ? "is-complete" : ""} ${activeSelection.has(item.id) ? "is-selected" : ""}`} data-invoice={item.invoiceNumber}>
-                            <td className="bulk-select-cell"><label className="bulk-row-label"><input type="checkbox" className="bulk-checkbox" checked={activeSelection.has(item.id)}
-                              disabled={busy} onChange={(event) => toggleSelection(item.id, event.target.checked)} aria-label={`Select invoice ${item.invoiceNumber}, ${item.name}`} /></label></td>
-                            <td className="mono strong">
-                              <span className="invoice-tag-group">
-                                <span className="invoice-id">#<Highlight text={String(item.invoiceNumber)} ranges={invoiceRanges} /></span>
-                                <TagCapsules tags={item.tags ?? []} colors={tagColors} limit={2} editLabel={`Edit tags for invoice ${item.invoiceNumber}`}
-                                  onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: item.id }) : undefined} />
-                              </span>
+                          <article className={`hist-row ${item.archived ? "is-archived" : item.done ? "is-complete" : ""} ${selected ? "is-selected" : ""} ${expanded ? "is-expanded" : ""}`} data-invoice={item.invoiceNumber} data-select-id={item.id} role="row" aria-selected={selected}>
+                            <label className="hist-check bulk-row-label" role="cell"><input type="checkbox" className="bulk-checkbox" checked={selected}
+                              disabled={busy} onPointerDown={(event) => { checkboxClickRef.current = { id: item.id, scope: "history", shift: event.shiftKey }; }}
+                              onChange={(event) => handleCheckboxChange(event, item.id, "history")}
+                              aria-label={`Select invoice ${item.invoiceNumber}, ${item.name}`} /></label>
+
+                            <div className="hist-invoice" role="cell">
+                              <span className="invoice-id num">#<Highlight text={String(item.invoiceNumber)} ranges={invoiceRanges} /></span>
                               <AddedDate item={item} open={activityId === item.id} toggle={() => setActivityId((id) => id === item.id ? null : item.id)} />
-                            </td>
-                            <td className="strong">
+                            </div>
+
+                            <div className="hist-buyer" role="cell">
                               {editingId === item.id ? (
                                 <NameEditor
                                   id={item.id}
@@ -2588,87 +3184,79 @@ export default function HomePage() {
                                   onCancel={() => setEditingId(null)}
                                 />
                               ) : (
-                                <span className="history-name">
-                                  <span><Highlight text={item.name} ranges={nameRanges} /></span>
-                                  {item.batchId && <button type="button" className="history-batch-tag" title="Show this saved batch" aria-label={`Show batch for invoice ${item.invoiceNumber}`} onClick={() => chooseBatch(item.batchId!)}>Batch</button>}
-                                  <button
-                                    type="button"
-                                    className={`name-copy-btn history-name-copy ${flash === `name-history-${item.id}` ? "is-copied" : ""}`}
-                                    onClick={() => void copyName(item.name, `history-${item.id}`)}
-                                    title={`Copy name ${item.name}`}
-                                    aria-label={`Copy name ${item.name}`}
-                                  >
-                                    {flash === `name-history-${item.id}` ? <Check size={13} /> : <Copy size={13} />}
+                                <div className="hist-name-line">
+                                  <button type="button" className="hist-name" onClick={() => openPrompts(item)} title="Open both prompts for this invoice">
+                                    <span className="hist-name-text"><Highlight text={item.name} ranges={nameRanges} /></span>
+                                    <ArrowUpRight size={13} className="hist-name-arrow" aria-hidden="true" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="name-copy-btn history-name-edit"
-                                    onClick={() => startEditName(item)}
-                                    disabled={!canEdit || busy}
-                                    title="Edit name and rebuild prompts"
-                                    aria-label={`Edit name ${item.name}`}
-                                  >
-                                    <Pencil size={12} />
-                                  </button>
-                                </span>
+                                  <TagCapsules tags={item.tags ?? []} colors={tagColors} limit={3}
+                                    editLabel={`${item.tags?.length ? "Edit" : "Add"} tags for invoice ${item.invoiceNumber}`}
+                                    onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: item.id }) : undefined} />
+                                  <span className="hist-name-tools">
+                                    <button
+                                      type="button"
+                                      className={`name-copy-btn history-name-copy ${flash === `name-history-${item.id}` ? "is-copied" : ""}`}
+                                      onClick={() => void copyName(item.name, `history-${item.id}`)}
+                                      title={`Copy name ${item.name}`}
+                                      aria-label={`Copy name ${item.name}`}
+                                    >
+                                      {flash === `name-history-${item.id}` ? <Check size={13} /> : <Copy size={13} />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="name-copy-btn history-name-edit"
+                                      onClick={() => startEditName(item)}
+                                      disabled={!canEdit || busy}
+                                      title="Edit name and rebuild prompts"
+                                      aria-label={`Edit name ${item.name}`}
+                                    >
+                                      <Pencil size={12} />
+                                    </button>
+                                  </span>
+                                </div>
                               )}
-                               {item.note && (
-                                 <div className="history-note-preview" title={item.note}>
-                                   <StickyNote size={11} aria-hidden="true" />
-                                   <span><Highlight text={item.note} ranges={noteRanges} /></span>
-                                 </div>
-                               )}
+                              {item.note && (
+                                <button type="button" className={`history-note-preview ${openNoteId === item.id ? "is-open" : ""}`} title="Open note" onClick={() => toggleNote(item)}
+                                  aria-expanded={openNoteId === item.id} aria-controls={`note-${item.id}`}>
+                                  <StickyNote size={11} aria-hidden="true" />
+                                  <span><Highlight text={item.note} ranges={noteRanges} /></span>
+                                </button>
+                              )}
+                              {item.archived && <span className="archive-stamp"><Archive size={12} aria-hidden="true" />
+                                {item.archivedAt && !Number.isNaN(Date.parse(item.archivedAt))
+                                  ? <>Archived <time dateTime={item.archivedAt}>{new Date(item.archivedAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</time></>
+                                  : "Archived"}
+                              </span>}
+                            </div>
 
-                             </td>
-                            <td className="mono">{dateHit ? <mark className="hl">{formatDates(item.date).invoice}</mark> : formatDates(item.date).invoice}</td>
-                            <td><Highlight text={item.remark} ranges={remarkRanges} /></td>
-                            <td><WorkStatus item={item} onToggle={setWorkStatus} /></td>
-                            <td>
-                              <div className="row-actions">
-                                <button
-                                  type="button"
-                                  className={`icon-btn history-note-toggle ${item.note ? "has-note" : ""}`}
-                                  aria-label={`${item.note ? "Edit" : "Add"} note for invoice ${item.invoiceNumber}`}
-                                  title={item.note ? "View / edit note" : "Add a note"}
-                                  aria-expanded={openNoteId === item.id}
-                                  aria-controls={`note-${item.id}`}
-                                  onClick={() => toggleNote(item)}
-                                >
-                                  <StickyNote size={14} />
-                                  {item.note && <span className="note-indicator" />}
-                                </button>
-                                <button type="button" className={`mini ${flash === `p1-${item.id}` ? "done" : ""}`} onClick={() => void copyFromHistory(item, "p1")} title="Copy prompt 1" aria-label={`Copy prompt 1 of invoice ${item.invoiceNumber}`}>
-                                  {flash === `p1-${item.id}` ? <Check size={12} /> : <Copy size={12} />} 1
-                                </button>
-                                <button type="button" className={`mini ${flash === `p2-${item.id}` ? "done" : ""}`} onClick={() => void copyFromHistory(item, "p2")} title="Copy prompt 2" aria-label={`Copy prompt 2 of invoice ${item.invoiceNumber}`}>
-                                  {flash === `p2-${item.id}` ? <Check size={12} /> : <Copy size={12} />} 2
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-btn"
-                                  onClick={() => {
-                                    setResult(item);
-                                    setCopied(NO_COPIES);
-                                    setFormMode("single");
-                                    setTab("generate");
-                                  }}
-                                  title="Show prompts"
-                                  aria-label={`Show prompts of invoice ${item.invoiceNumber}`}
-                                >
-                                  <ArrowUpRight size={14} />
-                                </button>
-                                <button type="button" className="icon-btn danger" disabled={busy || !canEdit} onClick={() => void removeHistory(item.id)} title="Delete" aria-label={`Delete invoice ${item.invoiceNumber} from history`}>
-                                  <Trash2 size={14} />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                          {activityId === item.id && <tr className={`history-activity-row ${item.done ? "is-complete" : ""}`}>
-                            <td colSpan={7}><InvoiceActivity item={item} close={() => setActivityId(null)} /></td>
-                          </tr>}
+                            <div className="hist-meta" role="presentation">
+                              <span className="hist-date num" role="cell" title="Invoice date">{dateHit ? <mark className="hl">{formatDates(item.date).invoice}</mark> : formatDates(item.date).invoice}</span>
+                              <span className="hist-remark" role="cell" title={item.remark}><Highlight text={item.remark} ranges={remarkRanges} /></span>
+                            </div>
+
+                            <div className="hist-status" role="cell"><WorkStatus item={item} onToggle={setWorkStatus} /></div>
+
+                            <div className="hist-copy" role="cell">
+                              <button type="button" className={`copy-btn ${flash === `p1-${item.id}` ? "done" : ""}`} onClick={() => void copyFromHistory(item, "p1")} title="Copy prompt 1 (invoice)" aria-label={`Copy prompt 1 of invoice ${item.invoiceNumber}`}>
+                                {flash === `p1-${item.id}` ? <Check size={13} /> : <Copy size={13} />}<span><span className="copy-btn-word">{flash === `p1-${item.id}` ? "Copied" : "Prompt"} </span><span className="copy-btn-short">P</span><b className="num">1</b></span>
+                              </button>
+                              <button type="button" className={`copy-btn ${flash === `p2-${item.id}` ? "done" : ""}`} onClick={() => void copyFromHistory(item, "p2")} title="Copy prompt 2 (name)" aria-label={`Copy prompt 2 of invoice ${item.invoiceNumber}`}>
+                                {flash === `p2-${item.id}` ? <Check size={13} /> : <Copy size={13} />}<span><span className="copy-btn-word">{flash === `p2-${item.id}` ? "Copied" : "Prompt"} </span><span className="copy-btn-short">P</span><b className="num">2</b></span>
+                              </button>
+                            </div>
+
+                            <div className="hist-more" role="cell">
+                              {item.note && !openNoteId && <span className="sr-only">Has note.</span>}
+                              <ActionMenu label={`More actions for invoice ${item.invoiceNumber}`} triggerClassName={`icon-btn hist-more-btn ${item.note ? "has-note" : ""}`}
+                                trigger={<><MoreHorizontal size={16} />{item.note && <span className="note-indicator" aria-hidden="true" />}</>} items={rowMenu} />
+                            </div>
+                          </article>
+                          {activityId === item.id && <div className={`hist-expand ${item.archived ? "is-archived" : item.done ? "is-complete" : ""}`} role="row">
+                            <div role="cell"><InvoiceActivity item={item} close={() => setActivityId(null)} /></div>
+                          </div>}
                           {openNoteId === item.id && (
-                            <tr className={`history-note-row ${item.done ? "is-complete" : ""}`} id={`note-${item.id}`}>
-                              <td colSpan={7}>
+                            <div className={`hist-expand ${item.archived ? "is-archived" : item.done ? "is-complete" : ""}`} id={`note-${item.id}`} role="row">
+                              <div role="cell">
                                 <div className="inline-note">
                                   <div className="inline-note-top">
                                     <span className="inline-note-title"><StickyNote size={14} /> Note for <strong className="num">#{item.invoiceNumber}</strong></span>
@@ -2703,21 +3291,29 @@ export default function HomePage() {
                                     {noteState === "error" && <button type="button" className="mini" onClick={() => saveNote(item.id, noteDraftRef.current)}>Retry save</button>}
                                   </div>
                                 </div>
-                              </td>
-                            </tr>
+                              </div>
+                            </div>
                           )}
-
                           </Fragment>
-                        ))
+                          );
+                        })
                       )}
-                    </tbody>
-                  </table>
                 </div>
-                {filteredHistory.length > historyShown && (
-                  <div className="more">
-                    <button type="button" className="btn" onClick={() => setHistoryShown((shownCount) => shownCount + HISTORY_PAGE)}>
-                      Show more (<span className="num">{filteredHistory.length - historyShown}</span>)
-                    </button>
+                {(filteredHistory.length > historyShown || historyForSearch.length > 0) && (
+                  <div className="hist-foot">
+                    {filteredHistory.length > historyShown ? (
+                      <button type="button" className="btn" onClick={() => setHistoryShown((shownCount) => shownCount + HISTORY_PAGE)}>
+                        <ChevronDown size={14} /> Show more (<span className="num">{filteredHistory.length - historyShown}</span>)
+                      </button>
+                    ) : (
+                      <span className="hist-foot-note">Showing all <span className="num">{filteredHistory.length}</span> {historyView === "archive" ? "archived" : filteredHistory.length === 1 ? "record" : "records"}</span>
+                    )}
+                    {historyView !== "batch" && (historyView === "archive" ? archivedHistory.length : activeHistory.length) > 0 && (
+                      <button type="button" className="hist-clear-all" disabled={busy || !canEdit} onClick={() => void removeHistory()}
+                        title={historyView === "archive" ? "Permanently delete every archived invoice" : "Permanently delete active invoices; archived ones are kept"}>
+                        <Trash2 size={13} /> {historyView === "archive" ? "Empty archive…" : "Delete active history…"}
+                      </button>
+                    )}
                   </div>
                 )}
               </section>
@@ -2726,6 +3322,41 @@ export default function HomePage() {
         )}
       </main>
 
+      {shortcutsOpen && <ShortcutGuide onClose={() => setShortcutsOpen(false)} />}
+      {installOpen && <InstallDialog onClose={() => setInstallOpen(false)} />}
+      <InstallBanner onOpen={() => setInstallOpen(true)} />
+      {quickOpen && tab === "history" && (
+        <QuickDialog title={<><Zap size={16} aria-hidden="true" /> Generate</>} onClose={closeQuick}>
+          {quickResult && (
+            <div className="quick-result" role="status">
+              <span className="quick-result-name">
+                <Check size={14} aria-hidden="true" />
+                <b className="num">#{quickResult.invoiceNumber}</b>
+                <span>{quickResult.name}</span>
+              </span>
+              <span className="quick-result-actions">
+                {(["p1", "p2"] as const).map((which) => {
+                  const done = copied.id === quickResult.id && copied[which];
+                  const step = which === "p1" ? 1 : 2;
+                  return (
+                    <button type="button" key={which} className={`copy-btn ${done ? "done" : ""}`} onClick={() => void copyQuick(quickResult, which)}
+                      title={`Copy prompt ${step}`} aria-label={`Copy prompt ${step} of invoice ${quickResult.invoiceNumber}`}>
+                      {done ? <Check size={13} /> : <Copy size={13} />}<span>{done ? "Copied" : "Prompt"} <b className="num">{step}</b></span>
+                    </button>
+                  );
+                })}
+                {canUndo && (
+                  <button type="button" className="icon-btn quick-undo" disabled={busy} onClick={() => void handleUndo()}
+                    title="Undo: restores its eye values and invoice number" aria-label={`Undo invoice ${quickResult.invoiceNumber}`}>
+                    <Undo2 size={14} />
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
+          {generateForm}
+        </QuickDialog>
+      )}
       {tagTarget && <TagEditor
         title={tagTarget.kind === "bulk" ? `Edit tags on ${tagTarget.ids.length} ${tagTarget.ids.length === 1 ? "invoice" : "invoices"}` :
           tagTarget.kind === "record" ? `Tags for invoice #${editTagRecord?.invoiceNumber ?? "—"}` :
@@ -2743,6 +3374,11 @@ export default function HomePage() {
       {toast && (
         <div className={`toast ${toast.isError ? "error" : ""}`} role={toast.isError ? "alert" : "status"}>
           <span>{toast.message}</span>
+          {toast.action && (
+            <button type="button" className="toast-action" onClick={() => { const run = toast.action?.run; setToast(null); run?.(); }}>
+              {toast.action.label}
+            </button>
+          )}
           <button type="button" onClick={() => setToast(null)} aria-label="Dismiss">
             <X size={14} />
           </button>

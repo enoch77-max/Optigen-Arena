@@ -1,0 +1,275 @@
+/* ---------- History list ----------
+   One record per row. Wide screens get aligned columns; tablets tuck the date and remark
+   under the buyer; phones use a fixed left checkbox rail so every line of content
+   shares one vertical edge and status + copy controls sit on a single unified row. */
+
+.hist-list { --hist-status-w: 116px; --hist-copy-w: 98px; --hist-cols: 40px 122px minmax(220px, 1.6fr) 100px minmax(120px, 0.9fr) var(--hist-status-w) var(--hist-copy-w) 44px; }
+.hist-head, .hist-row {
+  display: grid;
+  grid-template-columns: var(--hist-cols);
+  align-items: center;
+  column-gap: 12px;
+  padding: 0 12px 0 4px;
+}
+/* Drag selection is mouse-only; ordinary buttons and touch scrolling remain unchanged. */
+.hist-list.is-drag-selecting, .batch-list.is-drag-selecting { user-select: none; cursor: crosshair; }
+.hist-list:focus-visible, .batch-list:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hist-head {
+  min-height: 36px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.hist-meta { display: contents; }
+.hist-head > :not(.hist-meta), .hist-head .hist-meta > * { color: inherit; font-size: inherit; font-weight: inherit; }
+
+.hist-row {
+  position: relative;
+  min-height: 54px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef1f5;
+  transition: background 0.12s;
+}
+.hist-row:hover { background: #fafbfd; }
+.hist-row.is-selected { background: #f1f5ff; box-shadow: inset 3px 0 0 var(--accent); }
+.hist-row.is-complete { background: #eef9f2; box-shadow: inset 3px 0 0 #28a867; }
+.hist-row.is-complete:hover { background: #e5f5eb; }
+.hist-row.is-complete.is-selected { background: #e0f3e7; box-shadow: inset 3px 0 0 var(--accent); }
+.hist-row.is-archived { background: #f9fafc; box-shadow: inset 3px 0 0 #a7b0c2; }
+.hist-row.is-archived:hover { background: #f3f5f9; }
+.hist-row.is-archived.is-selected { background: #eef2ff; box-shadow: inset 3px 0 0 var(--accent); }
+.hist-row.is-expanded { border-bottom-color: transparent; }
+
+.hist-check { display: inline-grid; place-items: center; width: 34px; height: 34px; cursor: pointer; justify-self: center; }
+
+/* Invoice number with the quiet "Added" date underneath. */
+.hist-invoice { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+.hist-invoice .invoice-id { display: inline-block; color: var(--ink); font-size: 13.5px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+.hist-row .added-date { margin-top: 0; }
+
+/* Buyer: name, inline tags and batch pill share one wrapping line; tools follow cleanly on hover. */
+.hist-buyer { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.hist-name-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%; }
+@media (min-width: 800px) { .hist-name-line { width: 100%; } }
+.hist-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  margin-left: -5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+.hist-name-text { min-width: 0; overflow-wrap: anywhere; }
+/* Keep tags snug next to the name at rest; reveal the open-prompts arrow on hover/focus. */
+.hist-name-arrow { display: none; flex: 0 0 auto; color: var(--accent); }
+.hist-name:hover, .hist-name:focus-visible { background: var(--accent-soft); color: var(--accent-ink); }
+.hist-name:hover .hist-name-arrow, .hist-name:focus-visible .hist-name-arrow { display: inline-block; }
+
+.hist-name-line .tag-capsules { flex: 0 1 auto; gap: 4px; }
+.hist-name-line .tag-pill { max-width: 136px; }
+.hist-row .tag-edit-control {
+  display: none;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  color: var(--faint);
+  transition: background 0.12s, color 0.12s;
+}
+.hist-row:hover .tag-edit-control, .hist-row:focus-within .tag-edit-control { display: inline-flex; }
+.hist-row .tag-edit-control:hover { background: var(--accent-soft); color: var(--accent-ink); }
+/* An untagged invoice always exposes an "add tag" affordance, including on touch. */
+.hist-row .tag-capsules.is-empty .tag-edit-control {
+  display: inline-flex;
+  width: 25px;
+  height: 25px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border: 1px solid var(--accent-line);
+}
+.hist-row .tag-capsules.is-empty .tag-edit-control:hover { border-color: var(--accent); }
+.archive-stamp { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; }
+.archive-stamp svg { color: var(--faint); }
+
+.hist-name-tools { display: none; align-items: center; gap: 1px; flex: 0 0 auto; }
+.hist-row:hover .hist-name-tools, .hist-row:focus-within .hist-name-tools, .hist-name-tools:has(.is-copied) { display: inline-flex; }
+
+/* Date and remark columns */
+.hist-date { color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.hist-remark { min-width: 0; color: var(--ink-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Compact status icons retain their full accessible labels and pressed states. */
+.hist-status { display: flex; }
+.hist-status .work-status { gap: 4px; }
+.hist-status .state-chip { width: 34px; min-width: 34px; height: 32px; justify-content: center; padding: 0; border-radius: 8px; }
+.hist-status .state-chip span { display: none; }
+.hist-status .state-chip svg { width: 15px; height: 15px; }
+
+/* Copy prompt buttons: "Prompt 1 / 2" on desktop & tablet, compact "P1 / P2" on phones. */
+.hist-copy { display: inline-flex; align-items: center; gap: 5px; }
+.hist-copy .copy-btn { min-width: 44px; justify-content: center; }
+.hist-copy .copy-btn-word { display: none; }
+.hist-copy .copy-btn-short { display: inline; }
+.copy-btn-short { display: none; }
+.copy-btn {
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.copy-btn svg { color: var(--muted); flex: 0 0 auto; }
+.copy-btn b { font-weight: 700; }
+.copy-btn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
+.copy-btn:hover:not(:disabled) svg { color: var(--accent); }
+.copy-btn.done { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
+.copy-btn.done svg { color: var(--ok); }
+
+/* Row menu */
+.hist-more { display: flex; justify-content: flex-end; }
+.hist-more-btn { position: relative; width: 32px; height: 32px; }
+.hist-more-btn.has-note { color: var(--accent-ink); }
+
+/* Expanded activity log / note editor, directly under their row */
+.hist-expand { padding: 0 14px 12px 66px; border-bottom: 1px solid #eef1f5; background: #fff; }
+.hist-expand.is-complete { background: #eef9f2; }
+.hist-expand .inline-note, .hist-expand .invoice-activity { max-width: 700px; }
+
+.hist-empty .empty { padding: 40px 16px; }
+
+/* Footer: paging, and the one destructive action kept away from the filters. */
+.hist-foot { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-top: 1px solid #eef1f5; }
+.hist-foot-note { color: var(--faint); font-size: 12px; }
+.hist-clear-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hist-clear-all:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+
+/* ----- Tablet (800–1139px): date · remark tuck under the buyer; tags stay inline with name ----- */
+@media (max-width: 1139px) and (min-width: 800px) {
+  .hist-head, .hist-row {
+    grid-template-columns: 40px 122px minmax(0, 1fr) var(--hist-status-w) var(--hist-copy-w) 44px;
+    grid-template-areas: "check invoice buyer status copy more";
+  }
+  .hist-row { grid-template-areas: "check invoice buyer status copy more" "check invoice meta status copy more"; row-gap: 2px; }
+  .hist-check { grid-area: check; }
+  .hist-invoice { grid-area: invoice; }
+  .hist-buyer { grid-area: buyer; align-self: end; }
+  .hist-row .hist-meta { grid-area: meta; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; min-width: 0; align-self: start; }
+  .hist-head .hist-meta { display: none; }
+  .hist-status { grid-area: status; }
+  .hist-copy { grid-area: copy; }
+  .hist-more { grid-area: more; }
+  .hist-date, .hist-remark { color: var(--muted); font-size: 12px; }
+  .hist-remark::before { content: "·"; margin-right: 6px; color: var(--faint); }
+}
+
+/* ----- Phone (≤ 799px): fixed left checkbox rail + aligned 3-line card ----- */
+@media (max-width: 799px) {
+  .hist-head { display: none; }
+  .hist-row {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    min-height: 0;
+    /* Left rail 39px: aligns checkbox left edge at 11px with "Select all matching" above it,
+       and locks every line of card content to one crisp vertical axis. */
+    padding: 11px 11px 11px 39px;
+  }
+  /* Clean line breaks after row 1 (name + ⋯) and before row 3 (status + copy). */
+  .hist-row::before { content: ""; flex-basis: 100%; height: 0; margin: -2px 0; order: 2; }
+  .hist-row::after { content: ""; flex-basis: 100%; height: 2px; margin: 1px 0 0; order: 8; }
+
+  /* Checkbox pinned cleanly in the left gutter, vertically aligned with the buyer name. */
+  .hist-check {
+    position: absolute;
+    left: 5px;
+    top: 10px;
+    width: 28px;
+    height: 26px;
+  }
+
+  /* Unwrap .hist-buyer so the name line stays on row 1 while any note sits neatly after the details line. */
+  .hist-buyer { display: contents; }
+  .hist-name-line { order: 0; flex: 1 1 0%; min-width: 0; gap: 3px 6px; }
+  .hist-buyer > .name-editor { order: 0; flex: 1 1 0%; min-width: 0; }
+  .hist-name { font-size: 14px; line-height: 1.3; padding: 1px 4px; margin-left: -4px; }
+  /* Copy name and editing existing tags live inside the large ⋯ bottom sheet on phones. */
+  .hist-row .hist-name-tools,
+  .hist-row .tag-edit-control { display: none !important; }
+  .hist-row .tag-capsules.is-empty .tag-edit-control { display: inline-flex !important; }
+  .hist-more { order: 1; flex: 0 0 auto; align-self: flex-start; margin-top: -2px; }
+  .hist-more-btn { width: 32px; height: 30px; }
+
+  /* Row 2 (aligned with buyer name): #invoice · date · remark · Added date */
+  .hist-invoice, .hist-meta { display: contents; }
+  .hist-invoice .invoice-id { order: 3; font-size: 12.5px; color: var(--ink); font-weight: 700; }
+  .hist-date { order: 4; font-size: 12px; color: var(--muted); }
+  .hist-remark { order: 5; font-size: 12px; color: var(--ink-2); white-space: normal; }
+  .hist-row .added-date { order: 6; margin: 0; padding: 0; font-size: 11.5px; }
+
+  /* Optional note preview right under the details line, flush with the same left edge. */
+  .history-note-preview { order: 7; flex-basis: 100%; max-width: 100%; margin: 1px 0 0 -5px; }
+  .archive-stamp { order: 7; flex-basis: 100%; margin-top: 1px; }
+
+  /* Row 3: Status toggles (left) + Copy prompt buttons (right) on ONE aligned bar. */
+  .hist-status { order: 9; }
+  .hist-status .work-status { gap: 5px; }
+  .hist-status .state-chip { width: 35px; min-width: 35px; height: 34px; padding: 0; }
+
+  .hist-copy { order: 10; margin-left: auto; gap: 5px; }
+  .copy-btn-word { display: none; }
+  .copy-btn-short { display: inline; }
+  .copy-btn { height: 30px; padding: 0 9px 0 8px; font-size: 12px; gap: 4px; }
+
+  .hist-expand { padding: 0 11px 12px 39px; }
+  .hist-foot { padding: 10px 11px; }
+}
+@media (max-width: 299px) {
+  .hist-copy { flex-basis: 100%; margin-left: 0; display: flex; }
+  .hist-copy .copy-btn { flex: 1 1 0; justify-content: center; }
+}
+@media (pointer: coarse) {
+  .hist-more-btn { min-height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hist-row, .hist-name, .hist-name-tools, .tag-edit-control, .copy-btn { transition: none; }
+}

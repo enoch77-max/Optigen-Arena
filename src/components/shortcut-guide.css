@@ -1,0 +1,14 @@
+.shortcut-guide { display: grid; gap: 13px; font-size: 12.5px; color: var(--ink-2); }
+.shortcut-guide p { margin: 0; line-height: 1.5; color: var(--muted); }
+.shortcut-section h3 { margin: 0 0 5px; color: var(--ink); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; }
+.shortcut-section dl { margin: 0; }
+.shortcut-entry { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.shortcut-entry:last-child { border-bottom: 0; }
+.shortcut-entry dt { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.shortcut-entry dd { margin: 0; text-align: right; line-height: 1.35; }
+.shortcut-entry kbd { min-width: 24px; padding: 3px 5px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--subtle); color: var(--ink-2); font: 650 10.5px var(--mono); text-align: center; white-space: nowrap; }
+.shortcut-guide .shortcut-footnote { font-size: 11px; }
+@media (max-width: 400px) {
+  .shortcut-entry { gap: 7px; }
+  .shortcut-entry dd { max-width: 55%; }
+}

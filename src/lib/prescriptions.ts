@@ -188,6 +188,129 @@ export function formatDates(value: string) {
   };
 }
 
+/* -------------------------------------------------------------------------- *
+ * Invoice amounts for Prompt 1
+ *
+ * The source invoice (Al Saeed Optical, Simplified Tax Invoice) has two lines:
+ *
+ *     1  Frame/Nos Frame   qty 1   rate 300.00   taxable 300.00   total 300.00
+ *     2  Lens/Nos Lens     qty 1   rate 200.00   taxable 200.00   total 200.00
+ *
+ * followed by "Total (Excluding VAT) 500.00", "Total Amount / Total amount due
+ * 500.00" and "Five Hundred SAR". VAT is 0 and the discount is 0.
+ *
+ * So the invoice only adds up when      frame + lens = total.
+ * The prompt replaces every "300.00" with the frame price, every "200.00" with
+ * the lens price and every "500.00" with the total, and rewrites the amount in
+ * words to match. All three figures are derived together, so the printed
+ * invoice is always mathematically correct.
+ *
+ * Requirements: the total is strictly above 400 and under 600 and ends in zero;
+ * round (450, 500, 550) and non-round (420, 480, 510...) figures both occur;
+ * neighbouring invoices get different amounts; a given invoice always produces
+ * the same amounts (retries, renames and other devices stay consistent).
+ * -------------------------------------------------------------------------- */
+
+/** What the source invoice prints. */
+export const SOURCE_INVOICE = Object.freeze({ framePrice: 300, lensPrice: 200, total: 500 });
+
+export type InvoiceAmounts = {
+  /** Line 1: Frame/Nos Frame. */
+  frame: number;
+  /** Line 2: Lens/Nos Lens. */
+  lens: number;
+  /** Total excluding VAT and total amount due (VAT and discount are both zero). */
+  total: number;
+  /** The same total written out, as printed under the table. */
+  words: string;
+};
+
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+/** 450 -> "Four Hundred Fifty" (no "and", matching the invoice's own "Five Hundred SAR"). */
+function amountInWords(value: number): string {
+  if (!Number.isInteger(value) || value < 0 || value >= 1000) throw new Error(`Cannot write ${value} in words.`);
+  if (value === 0) return "Zero";
+  const parts: string[] = [];
+  const hundreds = Math.floor(value / 100);
+  const rest = value % 100;
+  if (hundreds) parts.push(`${ONES[hundreds]} Hundred`);
+  if (rest < 20) { if (rest) parts.push(ONES[rest]); }
+  else parts.push(TENS[Math.floor(rest / 10)] + (rest % 10 ? ` ${ONES[rest % 10]}` : ""));
+  return parts.join(" ");
+}
+
+/**
+ * The amounts each invoice gets, walked in order by `invoiceNumber % 16`.
+ *
+ * Each row is [frame, lens]; frame + lens is the invoice total. Every total is strictly
+ * between 400 and 600 and ends in zero, and the table mixes round totals (500, 550)
+ * with non-round ones (420, 440, 460, 480, 510, 520, 530). neighbouring rows never share
+ * a total or a frame price, so consecutive invoices always differ, and the cycle visits
+ * all eleven allowed totals.
+ *
+ * Slot 9 is the sample invoice: #6873 -> frame 300, lens 150, total 450, exactly the
+ * "200 -> 150", "500 -> 450" of the reference prompt.
+ */
+const AMOUNT_CYCLE: ReadonlyArray<readonly [frame: number, lens: number]> = Object.freeze([
+  [200, 300], // 0  500
+  [120, 300], // 1  420
+  [250, 300], // 2  550
+  [140, 300], // 3  440
+  [180, 300], // 4  480
+  [110, 330], // 5  440
+  [220, 320], // 6  540
+  [160, 300], // 7  460
+  [190, 360], // 8  550
+  [300, 150], // 9  450  <- sample invoice (#6873)
+  [130, 370], // 10 500
+  [100, 350], // 11 450
+  [240, 290], // 12 530
+  [170, 340], // 13 510
+  [210, 310], // 14 520
+  [230, 280], // 15 510
+]);
+
+/**
+ * Deterministic, varied, in-range amounts for one invoice.
+ *
+ * The invoice number alone chooses the pair, so neighbouring invoice numbers always
+ * receive different amounts, and editing the date, remark, eye values or buyer name
+ * never changes an invoice's money.
+ */
+export function invoiceAmounts(invoiceNumber: number): InvoiceAmounts {
+  const count = AMOUNT_CYCLE.length;
+  const number = Number.isFinite(invoiceNumber) ? Math.trunc(invoiceNumber) : 0;
+  const step = ((number % count) + count) % count;
+  const [frame, lens] = AMOUNT_CYCLE[step];
+  const total = frame + lens;
+  return { frame, lens, total, words: `${amountInWords(total)} SAR` };
+}
+
+/**
+ * The amount substitutions of Prompt 1.
+ *
+ * The "200" -> lens and "500" -> total sentences keep the sample's wording and order.
+ * The frame sentence is only written when the frame price actually differs from the
+ * printed 300, because telling the editor to change "300" into "300" is noise.
+ * The total in words is always rewritten, since the invoice prints it under the table.
+ */
+function amountInstructions(amounts: InvoiceAmounts): string {
+  const sentences: string[] = [];
+  if (amounts.frame !== SOURCE_INVOICE.framePrice) {
+    sentences.push(`Change all the "${SOURCE_INVOICE.framePrice}" values into "${amounts.frame}" in rate price, taxable amount and total section.`);
+  }
+  sentences.push(
+    `Change all the "${SOURCE_INVOICE.lensPrice}" values into "${amounts.lens}" in rate price, taxable amount and total section.`,
+    `And change all "${SOURCE_INVOICE.total}" values into "${amounts.total}".`,
+  );
+  if (amounts.total !== SOURCE_INVOICE.total || amounts.lens !== SOURCE_INVOICE.lensPrice || amounts.frame !== SOURCE_INVOICE.framePrice) {
+    sentences.push(`Also change "Five Hundred SAR" to "${amounts.words}".`);
+  }
+  return sentences.join(" ");
+}
+
 /**
  * Column spacing copies the original prompt character for character:
  * digits sit under SPH / CYL / AXIS and the sign hangs one column to the left.
@@ -210,7 +333,9 @@ export function buildPrompts({ name, date, invoiceNumber, remark, prescription }
 }) {
   const dates = formatDates(date);
   const rows = prescriptionRows(prescription);
-  const promptOne = `Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: ${name}\n\n2578 to ${invoiceNumber}\n131120262578 to ${dates.serial}${invoiceNumber}\n\nchange the date next to Invoice Date : ${dates.invoice}\n\nand change the bottom R and L section of optical value.\n\n${rows}\n\nplease keep the aspect ratio of the image exact same.`;
+  const amounts = invoiceAmounts(invoiceNumber);
+  // Prompt 1 only. Prompt 2 is intentionally left exactly as it was.
+  const promptOne = `Keep the text size, font style, and position the exact same. only change these texts:\n\nBuyer: MD AMAN ULLAH to Buyer: ${name}\n\n2578 to ${invoiceNumber}\n131120262578 to ${dates.serial}${invoiceNumber}\n\nchange the date next to Invoice Date : ${dates.invoice}\n\n${amountInstructions(amounts)}\n\nand change the bottom R and L section of optical value.\n\n${rows}\n\nplease keep the aspect ratio of the image exact same.`;
   const promptTwo = `Keep the hand writing style, color contrast, image aspect ratio writing positive and style as is like as realistic as possible change only these (keep the negative values as negative matching the same position of "-" and maintain the value of ".") :\n\nName: MD AMAN ULLAH to ${name}\nKeep all letters of the name in capital letters.\n\n${rows}\nP.D         ${prescription.pd}\n\nDate : ${dates.prescription}\n\nkeep it realistic and quality a bit low quality. Keep the hand written remark and optometrist.\nMake the remark "${remark}"`;
   return { promptOne, promptTwo };
 }

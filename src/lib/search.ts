@@ -12,6 +12,7 @@ import type { Generation } from "./local-store";
  *   24/11, 24-11-26   date (day/month, optional year) — also 2026-11-24
  *   done / pending    work status (also: is:done, not done, -done, todo)
  *   paid / unpaid     payment status (also: is:paid, not paid, -paid)
+ *   ai used           prompt was used in AI (also: ai generated, not ai used)
  *   -khan             exclude records containing that word
  *
  * Results are ranked by how well they match. Typo-tolerant matching is used only
@@ -47,11 +48,12 @@ type Query = {
   excludes: string[];
   done?: boolean;
   paid?: boolean;
+  aiGenerated?: boolean;
 };
 type Word = { norm: string; start: number; end: number; clean: boolean };
 type Indexed = { name: Word[]; remark: Word[]; note: Word[]; nameFlat: string; remarkFlat: string; noteFlat: string; nameLower: string; remarkLower: string; noteLower: string; initials: string };
 
-const STATUS_WORDS: Record<string, { done?: boolean; paid?: boolean }> = {
+const STATUS_WORDS: Record<string, { done?: boolean; paid?: boolean; aiGenerated?: boolean }> = {
   done: { done: true },
   finished: { done: true },
   completed: { done: true },
@@ -62,6 +64,15 @@ const STATUS_WORDS: Record<string, { done?: boolean; paid?: boolean }> = {
   paid: { paid: true },
   unpaid: { paid: false },
   notpaid: { paid: false },
+  ai: { aiGenerated: true },
+  aigenerated: { aiGenerated: true },
+  generated: { aiGenerated: true },
+  aiused: { aiGenerated: true },
+  used: { aiGenerated: true },
+  promptused: { aiGenerated: true },
+  notgenerated: { aiGenerated: false },
+  notused: { aiGenerated: false },
+  unused: { aiGenerated: false },
 };
 
 export function normalizeText(value: string): string {
@@ -179,6 +190,7 @@ export function parseQuery(raw: string): Query {
       const flip = negate || bare !== lower;
       if (status.done !== undefined) query.done = flip ? !status.done : status.done;
       if (status.paid !== undefined) query.paid = flip ? !status.paid : status.paid;
+      if (status.aiGenerated !== undefined) query.aiGenerated = flip ? !status.aiGenerated : status.aiGenerated;
       continue;
     }
 
@@ -277,6 +289,7 @@ function runSearch(history: Generation[], query: Query, fuzzy: boolean): SearchH
   for (const item of history) {
     if (query.done !== undefined && (item.done === true) !== query.done) continue;
     if (query.paid !== undefined && (item.paid === true) !== query.paid) continue;
+    if (query.aiGenerated !== undefined && (item.aiGenerated === true || item.done === true) !== query.aiGenerated) continue;
     if (query.ranges.length && !query.ranges.some(([low, high]) => item.invoiceNumber >= low && item.invoiceNumber <= high)) continue;
 
     let score = 0;
@@ -382,7 +395,7 @@ export function searchHistory(history: Generation[], raw: string, filter: Status
   const ranked = query.words.length + query.phrases.length + query.numbers.length > 0;
   const hasQuery =
     ranked || query.ranges.length > 0 || query.dates.length > 0 || query.excludes.length > 0 ||
-    query.done !== undefined || query.paid !== undefined;
+    query.done !== undefined || query.paid !== undefined || query.aiGenerated !== undefined;
 
   let hits: SearchHit[];
   let fuzzy = false;
