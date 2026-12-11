@@ -15,6 +15,15 @@ Prompt Gen is an automated single and batch optical prompt generation platform d
 
 ## Update & Commit History
 
+### [8d33de2] — 2026-12-11 13:35:44 (+03:00)
+- **Archive Source**: `optigen.zip`
+- **Author**: `enoch77-max`
+- **Type**: Rebrand (Optigen), Records & Record Stack Redesign & Fast Generation
+- **Summary**:
+  - **Optigen Rebrand**: Rebranded the app UI, PWA manifest, and icons to **Optigen** while keeping all existing workspace, Cloudflare D1 binding, and browser storage keys backward-compatible with older backups and live data.
+  - **Records & Record Stack Views**: Renamed History to **Records**, added grouped date/section headings (`history-group-heading.tsx`), introduced the **Record Stack** landing view (`record-stack-landing.tsx`), and added inline invoice date editing.
+  - **Fast Idempotent Generation & Resilience**: Added D1 index migration (`migrations/0004_generation_requests.sql`), dedicated generation/draft/retry helpers (`generation.ts`, `drafts.ts`, `retry.ts`), and expanded unit + E2E test coverage (`branding`, `data-integrity`, `fast-generation`, `history-groups`, `record-stack-landing`, `date-edit`).
+
 ### [c8b1c6a] — 2026-12-04 14:09:30 (+03:00)
 - **Archive Source**: `prompt-gen.zip`
 - **Author**: `enoch77-max`
