@@ -10,9 +10,9 @@ const GROUPS = [
   {
     title: "Find and navigate",
     entries: [
-      { keys: ["Ctrl / Cmd", "K"], label: "Search History" },
-      { keys: ["/"], label: "Focus search while in History" },
-      { keys: ["G"], label: "Open Generate from History" },
+      { keys: ["Ctrl / Cmd", "K"], label: "Search Records" },
+      { keys: ["/"], label: "Focus search while in Records" },
+      { keys: ["G"], label: "Open Add from Records" },
       { keys: ["R"], label: "Refresh data" },
       { keys: ["?"], label: "Show these shortcuts" },
       { keys: ["I"], label: "Install the app" },

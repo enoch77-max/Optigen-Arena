@@ -36,7 +36,7 @@ export function InstallButton({ compact = false }: { compact?: boolean }) {
 
   return (
     <button type="button" className={`btn install-trigger ${compact ? "compact" : ""}`} onClick={() => void install()}
-      aria-label="Install Prompt Gen as an app" title="Install this app for one-tap access and offline use">
+      aria-label="Install Optigen as an app" title="Install this app for one-tap access and offline use">
       <Download size={15} aria-hidden="true" />
       {!compact && <span>Install app</span>}
     </button>
@@ -66,12 +66,12 @@ export function InstallDialog({ onClose }: DialogProps) {
   const ios = state.iosManual || isIosManualInstall();
   const supported = state.canPrompt;
   return (
-    <QuickDialog title={<><Download size={17} aria-hidden="true" /> Install Prompt Gen</>} onClose={onClose}>
+    <QuickDialog title={<><Download size={17} aria-hidden="true" /> Install Optigen</>} onClose={onClose}>
       <div className="install-guide">
         {done || state.installed ? (
           <div className="install-success" role="status">
             <span className="install-success-mark"><Check size={20} aria-hidden="true" /></span>
-            <strong>{state.installed ? "Prompt Gen is installed" : "Installation started"}</strong>
+            <strong>{state.installed ? "Optigen is installed" : "Installation started"}</strong>
             <p>{state.installed
               ? "Open it from your dock, home screen or app list — it works offline and remembers your workspace."
               : "Follow the browser's confirmation. The app will appear with your other apps."}</p>
@@ -95,7 +95,7 @@ export function InstallDialog({ onClose }: DialogProps) {
               <ol className="install-steps">
                 <li><span className="install-step-icon"><Share size={15} aria-hidden="true" /></span><div><strong>Tap Share</strong><span>In Safari's toolbar, choose the square with an arrow.</span></div></li>
                 <li><span className="install-step-icon"><Smartphone size={15} aria-hidden="true" /></span><div><strong>Add to Home Screen</strong><span>Scroll the share sheet and tap the plus icon.</span></div></li>
-                <li><span className="install-step-icon"><Check size={15} aria-hidden="true" /></span><div><strong>Confirm</strong><span>Tap Add. Prompt Gen opens standalone and works offline.</span></div></li>
+                <li><span className="install-step-icon"><Check size={15} aria-hidden="true" /></span><div><strong>Confirm</strong><span>Tap Add. Optigen opens standalone and works offline.</span></div></li>
               </ol>
             )}
             {!supported && !ios && (
@@ -124,7 +124,7 @@ export function InstallBanner({ onOpen }: BannerProps) {
     <aside className="install-banner" role="region" aria-label="Install this app">
       <span className="install-banner-mark" aria-hidden="true"><Download size={16} /></span>
       <div className="install-banner-text">
-        <strong>Install Prompt Gen</strong>
+        <strong>Install Optigen</strong>
         <span>Full-screen, one tap away, and works offline.</span>
       </div>
       <button type="button" className="btn primary install-banner-go" onClick={onOpen}>Install</button>

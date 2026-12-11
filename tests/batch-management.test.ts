@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveSelection, selectedCsv, selectedInViewOrder, selectedText, selectRange, selectionRange, setScopeSelection } from "../src/lib/batch-management";
-import { applyRecordUpdate, renameRecord } from "../src/lib/record-activity";
+import { applyRecordUpdate, renameRecord, updateRecordDate } from "../src/lib/record-activity";
 import { createDefaultWorkspace, planGeneration } from "../src/lib/local-store";
 import { workspaceApi } from "../src/lib/workspace-api";
 import type { WorkspaceStore, SavedWorkspace } from "../src/db/workspace-store";
@@ -132,4 +132,77 @@ test("grouped status updates preserve other fields and record activity", async (
   assert.equal(history.find((x: { id: number }) => x.id === 2).paid, true);
   assert.equal(history.find((x: { id: number }) => x.id === 3).done, false);
   assert.equal(history.find((x: { id: number }) => x.id === 1).activity[0][1], "d");
+});
+
+test("updating a record's date rebuilds both prompts from its own fields", () => {
+  const record = fixture().history[0];
+  assert.equal(record.date, "2026-11-23");
+  const redated = updateRecordDate(record, "2026-12-09")!;
+  assert.equal(redated.date, "2026-12-09");
+  assert.ok(redated.promptOne.includes(`131120262578 to 09122026${record.invoiceNumber}`), "prompt 1 serial date updated");
+  assert.ok(redated.promptOne.includes("change the date next to Invoice Date : 09/12/2026"), "prompt 1 invoice date updated");
+  assert.ok(redated.promptTwo.includes("Date : 09-12-26"), "prompt 2 date updated");
+  assert.equal(redated.name, record.name, "buyer name stays the same");
+  assert.equal(redated.invoiceNumber, record.invoiceNumber, "invoice number stays the same");
+  assert.equal(redated.remark, record.remark, "remark stays the same");
+  assert.deepEqual(redated.prescription, record.prescription, "eye values stay the same");
+  assert.equal(updateRecordDate(record, record.date), null, "unchanged date is a no-op");
+  for (const invalid of ["", "2026-02-30", "09/12/2026", "bad"]) assert.equal(updateRecordDate(record, invalid), null);
+
+  // Updating both name and date in one edit rebuilds prompts using both new values without adding activity.
+  const both = applyRecordUpdate(record, { name: "DANA WEST", date: "2026-12-09" }, 1700000000);
+  assert.equal(both.name, "DANA WEST");
+  assert.equal(both.date, "2026-12-09");
+  assert.ok(both.promptOne.includes("Buyer: MD AMAN ULLAH to Buyer: DANA WEST"));
+  assert.ok(both.promptOne.includes("Invoice Date : 09/12/2026"));
+  assert.ok(both.promptTwo.includes("Name: MD AMAN ULLAH to DANA WEST"));
+  assert.ok(both.promptTwo.includes("Date : 09-12-26"));
+  assert.deepEqual(both.activity ?? [], record.activity ?? []);
+});
+
+test("the shared API saves date updates (with and without receipt fast path) and rejects bad dates", async () => {
+  const store = memoryStore(), ws = fixture();
+  await call(store, "workspace", "PUT", { ...ws, initial: true });
+  const id = ws.history[1].id;
+  const response = await call(store, "status", "POST", { updates: [{ id, date: "2026-12-15" }] });
+  assert.equal(response.status, 200);
+  const { history } = await (await call(store, "workspace", "GET")).json();
+  const saved = history.find((x: { id: number }) => x.id === id);
+  assert.equal(saved.date, "2026-12-15");
+  assert.ok(saved.promptOne.includes(`131120262578 to 15122026${saved.invoiceNumber}`));
+  assert.ok(saved.promptOne.includes("Invoice Date : 15/12/2026"));
+  assert.ok(saved.promptTwo.includes("Date : 15-12-26"));
+  assert.equal(history.find((x: { id: number }) => x.id !== id).date, "2026-11-23", "other records untouched");
+  for (const bad of [{ date: "" }, { date: "2026-02-30" }, { date: "15/12/2026" }, { date: 20261215 }]) {
+    assert.equal((await call(store, "status", "POST", { updates: [{ id, ...bad }] })).status, 400, JSON.stringify(bad));
+  }
+
+  // Verify the targeted receipt contract includes the updated date without touching full reads.
+  let reads = 0;
+  const origRead = store.read;
+  store.read = async (key) => { reads += 1; return origRead(key); };
+  store.patchRecords = async (key, patches, timestamp) => {
+    const current = (await origRead(key))!;
+    const patched = current.data.history.map((item) => {
+      const p = patches.find((entry) => entry.id === item.id);
+      return p ? applyRecordUpdate(item, p, timestamp) : item;
+    });
+    await store.update(key, current.revision, { ...current.data, history: patched });
+    return {
+      baseRevision: current.revision,
+      revision: current.revision + 1,
+      records: patches.map((p) => {
+        const final = patched.find((item) => item.id === p.id)!;
+        return { id: final.id, name: final.name, date: final.date, done: !!final.done, paid: !!final.paid, aiGenerated: !!final.aiGenerated, archived: !!final.archived, archivedAt: final.archivedAt ?? "", note: final.note ?? "", activity: final.activity };
+      }),
+    };
+  };
+  const readsBefore = reads;
+  const fastRes = await call(store, "status", "POST", { updates: [{ id, date: "2026-12-20" }] });
+  assert.equal(fastRes.status, 200);
+  const fastBody = await fastRes.json();
+  assert.equal(reads, readsBefore, "fast path does not call workspace store.read");
+  assert.equal(fastBody.receipt.records[0].date, "2026-12-20");
+  const afterFast = await (await origRead("personal"))!;
+  assert.ok(afterFast.data.history.find((x) => x.id === id)!.promptOne.includes("Invoice Date : 20/12/2026"));
 });

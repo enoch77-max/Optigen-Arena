@@ -15,7 +15,7 @@ function toolbar(selectedCount: number, counts: { done?: number; ai?: number; pa
     canChange: true,
     copied: null,
     view: archived ? "archive" : "all",
-    ...(withViewSwitcher ? { onViewChange: noop, batches: [], archivedCount: 3 } : {}),
+    ...(withViewSwitcher ? { onViewChange: noop, batchCount: 0, archivedCount: 3 } : {}),
     doneSelectedCount: counts.done,
     aiSelectedCount: counts.ai,
     paidSelectedCount: counts.paid,

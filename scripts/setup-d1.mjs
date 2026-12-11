@@ -1,5 +1,5 @@
 /**
- * Cloudflare D1 setup + compatibility check for Prompt Gen.
+ * Cloudflare D1 setup + compatibility check for Optigen.
  *
  *   node scripts/setup-d1.mjs --check          verify the repo is Pages/D1-ready (offline)
  *   node scripts/setup-d1.mjs --local          create + migrate + seed a LOCAL D1 (Wrangler emulator)

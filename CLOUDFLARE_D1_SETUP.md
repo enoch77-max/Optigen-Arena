@@ -1,6 +1,6 @@
 # Cloudflare Pages + D1 database setup
 
-Prompt Gen stores its shared workspace in **Cloudflare D1** when deployed to Cloudflare Pages.
+Optigen stores its shared workspace in **Cloudflare D1** when deployed to Cloudflare Pages.
 The schema, the row codec and an idempotent demo seed are in this repository. Archive
 support extends existing invoice JSON and the status endpoint; no table migration is needed.
 
@@ -125,7 +125,7 @@ does not need to download every saved prompt. No D1 schema change or migration i
 `archived` and `archivedAt` live in each existing row's JSON payload and old backups default
 to active. Archived records retain prompts, batch membership, notes, tags and status.
 
-The History toolbar filters **All records**, **Batches** (active invoices only) or **Archive**;
+The Records toolbar filters **All records**, **Batches** (active invoices only) or **Archive**;
 filtering never selects anything. Only checked rows can be acted upon. The selection toolbar's tag icon uses the
 existing `/api/tags` endpoint with the IDs explicitly selected, supports adding/removing multiple
 labels and works in Archive as well. Untagged invoices expose a tag icon beside the buyer name.

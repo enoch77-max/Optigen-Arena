@@ -18,10 +18,11 @@
 .bulk-icon.bulk-icon-danger:hover:not(:disabled) { background: #fbe6e4; border-color: var(--danger); color: var(--danger); }
 .bulk-icon.bulk-icon-danger:disabled { opacity: 0.55; }
 .bulk-mode-note { margin: 0; padding: 0 13px 9px; color: var(--muted); font-size: 11.5px; }
-.bulk-batch-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 0 13px 9px; }
-.bulk-batch-picker label { color: var(--ink-2); font-size: 11.5px; font-weight: 650; white-space: nowrap; }
-.bulk-batch-picker select { min-width: 0; max-width: min(410px, 100%); height: 30px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; cursor: pointer; }
-.bulk-batch-total { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.bulk-batch-layout { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding: 2px 13px 11px; }
+.bulk-batch-layout p { margin: 0; font-size: 12px; color: var(--muted); }
+.bulk-batch-layout label { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.bulk-batch-layout select { height: 30px; max-width: 100%; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; cursor: pointer; }
+.bulk-batch-layout .bulk-tag-help { flex-basis: 100%; font-size: 11.5px; }
 .bulk-save-batch { border-color: var(--accent-line); color: var(--accent-ink); }
 
 .bulk-panel-top { min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 7px 13px; flex-wrap: wrap; }
@@ -74,10 +75,11 @@
 
 @media (max-width: 639px) {
   /* Long names get their own line instead of squeezing the row controls. */
-  .batch-line { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 26px; gap: 7px; }
+  .batch-line { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 7px; }
   .batch-line .bulk-row-label { grid-column: 1; grid-row: 1; justify-self: center; margin: 0; }
   .batch-line .bulk-checkbox { margin: 0; }
   .batch-line .batch-open { grid-column: 2 / 4; grid-row: 1; }
+  .batch-line .batch-editor-wrap { grid-column: 2 / 5; grid-row: 1; }
   .batch-line .batch-result-name-copy { grid-column: 4; grid-row: 1; }
   .batch-line .work-status { grid-column: 2; grid-row: 3; }
   .batch-line .batch-actions { grid-column: 3 / 5; grid-row: 3; justify-self: end; }

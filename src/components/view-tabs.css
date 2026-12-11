@@ -48,14 +48,12 @@
 .view-tab[aria-current="page"] .view-tab-count { background: var(--accent-soft); color: var(--accent-ink); }
 .view-tab-count.low { background: var(--warn-soft); color: var(--warn); font-weight: 700; }
 
-/* Phone: fixed bar at the bottom, always labelled, thumb reachable. */
+/* Phone: in-flow bar at the bottom of the shell (stable — fixed bars drift with the URL bar). */
 .view-tabs.bottom {
   display: none;
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
   z-index: 30;
+  flex: 0 0 auto;
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: saturate(160%) blur(12px);

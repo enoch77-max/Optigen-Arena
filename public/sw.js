@@ -1,5 +1,5 @@
 /*
- * Prompt Gen service worker.
+ * Optigen service worker.
  *
  * Goal: the app opens instantly and keeps working offline, while the workspace
  * data itself is never served from cache — /api always goes to the network, so
@@ -9,8 +9,8 @@
  *   - hashed/static assets (Next chunks, bundles, fonts, icons): cache first
  *   - everything else (including /api/*): plain network, never cached
  */
-const VERSION = "prompt-gen-v1";
-const CACHE = `prompt-gen-static-${VERSION}`;
+const VERSION = "optigen-v7";
+const CACHE = `optigen-static-${VERSION}`;
 const SHELL = "/";
 const NAV_TIMEOUT_MS = 4000;
 const STATIC_PREFIXES = ["/_next/static/", "/assets/", "/fonts/", "/icons/"];

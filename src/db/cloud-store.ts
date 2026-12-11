@@ -4,10 +4,12 @@ import type { BatchItem } from "drizzle-orm/batch";
 import type { D1Database } from "@cloudflare/workers-types";
 import { cloudWorkspaces as heads, workspaceEntries as entries } from "./cloud-schema";
 import { ConflictError, type WorkspaceStore } from "./workspace-store";
-import { normalizeWorkspace, type Generation, type WorkspaceData } from "../lib/local-store";
+import { normalizeWorkspace, type Generation, type QueueEntry, type WorkspaceData } from "../lib/local-store";
 import { applyRecordUpdate, type RecordReceipt } from "../lib/record-activity";
-import { joinWorkspace, ROW_FORMAT, splitWorkspace } from "./cloud-codec";
+import { joinWorkspace, parseWorkspaceManifest, ROW_FORMAT, splitWorkspace, type WorkspaceManifest } from "./cloud-codec";
 import { applyTagUpdates, extendTagLibrary, normalizeTagLibrary } from "../lib/tags";
+import { planRequestedGeneration } from "../lib/generation";
+import type { DraftReceipt } from "../lib/drafts";
 
 const initialized = new WeakSet<object>();
 const encoder = new TextEncoder();
@@ -32,13 +34,16 @@ function* bulkValues(changed: Map<string, string>) {
   if (parts.length) yield `[${parts.join(",")}]`;
 }
 
-export function cloudStore(binding: D1Database): WorkspaceStore {
+export function cloudStore(binding: D1Database, options?: { autoCreate?: boolean }): WorkspaceStore {
   const db = drizzle(binding);
+  // Production tables are owned by migrations. DDL on every cold isolate adds two avoidable
+  // round trips (and can transiently fail), so only an explicit/development adapter may create them.
+  const autoCreate = options?.autoCreate ?? (typeof process !== "undefined" && process.env.NODE_ENV === "development");
   // This adapter lives for one request. Never share a user's payload in a process-level cache.
   let baseline: { key: string; revision: number; entries: Map<string, string> } | null = null;
 
   async function ready() {
-    if (initialized.has(binding)) return;
+    if (!autoCreate || initialized.has(binding)) return;
     await db.run(sql`CREATE TABLE IF NOT EXISTS shared_workspaces (id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)`);
     await db.run(sql`CREATE TABLE IF NOT EXISTS workspace_entries (workspace TEXT NOT NULL REFERENCES shared_workspaces(id) ON DELETE CASCADE, entry_key TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (workspace, entry_key))`);
     initialized.add(binding);
@@ -108,6 +113,110 @@ export function cloudStore(binding: D1Database): WorkspaceStore {
     read,
     insert: (key, data) => save(key, 0, data),
     update: save,
+    async patchDrafts(key, patch) {
+      await ready();
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const [head] = await db.select({ data: heads.data, revision: heads.revision })
+          .from(heads).where(eq(heads.id, key)).limit(1);
+        if (!head) return false;
+        const manifest = parseWorkspaceManifest(head.data);
+        if (!manifest) return false;
+        const previous = manifest.drafts ?? { singleName: "", batchText: "", chunks: 0 };
+        const next: NonNullable<WorkspaceManifest["drafts"]> = { ...previous };
+        if (patch.singleName !== undefined) next.singleName = patch.singleName;
+        if (patch.batchText !== undefined) next.batchText = patch.batchText;
+        if (patch.tags !== undefined) next.tags = patch.tags;
+
+        const edits = new Map<string, string>();
+        const removed: string[] = [];
+        if (patch.importText !== undefined) {
+          const chunks = Math.ceil(patch.importText.length / 32000);
+          for (let i = 0; i < chunks; i++) {
+            edits.set(`draft:${i}`, JSON.stringify(patch.importText.slice(i * 32000, (i + 1) * 32000)));
+          }
+          for (let i = chunks; i < previous.chunks; i++) removed.push(`draft:${i}`);
+          next.chunks = chunks;
+        }
+        const header = JSON.stringify({ ...manifest, drafts: next });
+        const receipt: DraftReceipt = { baseRevision: head.revision, revision: head.revision };
+        if (header === head.data && !edits.size && !removed.length) return receipt;
+        if (await write(key, head.revision, edits, removed, header)) {
+          return { baseRevision: head.revision, revision: head.revision + 1 };
+        }
+      }
+      throw new ConflictError("Another device is saving drafts. Please try again.");
+    },
+    async generateRecords(key, request) {
+      await ready();
+      for (let attempt = 0; attempt < 12; attempt++) {
+        // One transactional round reads the header/order and any exact idempotency matches.
+        // The expression index in 0004_generation_requests.sql keeps this a lookup, not a history scan.
+        const headerQuery = db.select({ data: heads.data, revision: heads.revision })
+          .from(heads).where(eq(heads.id, key)).limit(1);
+        const duplicateQuery = db.select({ data: entries.payload }).from(entries).where(and(
+          eq(entries.workspace, key),
+          sql`${entries.entryKey} LIKE 'h:%'`,
+          request.requestId ? sql`json_extract(${entries.payload}, '$.requestId') = ${request.requestId}` : sql`0`,
+        )).limit(request.names.length + 1);
+        const [headers, duplicateRows] = await db.batch([headerQuery, duplicateQuery]);
+        const head = headers[0];
+        if (!head) return false;
+        const manifest = parseWorkspaceManifest(head.data);
+        if (!manifest) return false;
+
+        if (duplicateRows.length) {
+          const generations = duplicateRows.map((row) => JSON.parse(row.data) as Generation)
+            .sort((a, b) => b.invoiceNumber - a.invoiceNumber);
+          return {
+            generations,
+            generation: generations[0],
+            settings: manifest.settings,
+            replayed: true,
+            receipt: { baseRevision: head.revision, revision: head.revision, consumedQueueIds: [], replayed: true },
+          };
+        }
+
+        const queueIds = manifest.queueOrder.slice(0, request.names.length);
+        if (queueIds.length !== request.names.length) {
+          throw new Error("Not enough eye values for every name, or the invoice limit was reached.");
+        }
+        const rowIds = JSON.stringify(queueIds.map((id) => `q:${id}`));
+        const selected = await db.select({ key: entries.entryKey, data: entries.payload }).from(entries)
+          .where(and(eq(entries.workspace, key), sql`${entries.entryKey} IN (SELECT value FROM json_each(${rowIds}))`));
+        if (selected.length !== queueIds.length) throw new Error("The queue changed on another device. Refresh and try again.");
+        const byKey = new Map(selected.map((row) => [row.key, row.data]));
+        const queue = queueIds.map((id) => JSON.parse(byKey.get(`q:${id}`)!) as QueueEntry);
+        const nextHistoryId = manifest.historyOrder.reduce((max, id) => Math.max(max, id), 0) + 1;
+        const planned = planRequestedGeneration(manifest.settings, queue, nextHistoryId, request);
+        if (!planned) throw new Error("Not enough eye values for every name, or the invoice limit was reached.");
+
+        const edits = new Map(planned.generations.map((item) => [`h:${item.id}`, JSON.stringify(item)]));
+        const removed = planned.consumedQueueIds.map((id) => `q:${id}`);
+        const header = JSON.stringify({
+          ...manifest,
+          settings: planned.settings,
+          historyOrder: [...planned.generations.map((item) => item.id), ...manifest.historyOrder],
+          queueOrder: manifest.queueOrder.slice(request.names.length),
+        });
+        if (await write(key, head.revision, edits, removed, header)) {
+          return {
+            generations: planned.generations,
+            generation: planned.generation,
+            settings: planned.settings,
+            replayed: false,
+            receipt: {
+              baseRevision: head.revision,
+              revision: head.revision + 1,
+              consumedQueueIds: planned.consumedQueueIds,
+              replayed: false,
+            },
+          };
+        }
+        // A concurrent writer changed the header revision. Retry from its new queue prefix;
+        // if it was this same request, the duplicate lookup above returns the original rows.
+      }
+      throw new ConflictError("Another device is generating records. Please try again.");
+    },
     async patchTags(key, updates, create) {
       await ready();
       const changes = new Map(updates.map((update) => [update.id, update]));
@@ -160,7 +269,7 @@ export function cloudStore(binding: D1Database): WorkspaceStore {
           const id = `h:${patch.id}`;
           const item = current.get(id)!;
           const next = applyRecordUpdate(item, patch, timestamp);
-          records.push({ id: next.id, name: next.name, done: !!next.done, paid: !!next.paid, aiGenerated: !!next.aiGenerated,
+          records.push({ id: next.id, name: next.name, date: next.date, done: !!next.done, paid: !!next.paid, aiGenerated: !!next.aiGenerated,
             archived: !!next.archived, archivedAt: next.archivedAt ?? "", note: next.note ?? "", activity: next.activity });
           if (item !== next) edits.set(id, JSON.stringify(next));
         }

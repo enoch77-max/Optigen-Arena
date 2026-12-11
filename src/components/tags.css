@@ -57,7 +57,7 @@
 .tag-filter.is-active { background: var(--accent-soft); color: var(--accent-ink); }
 .history-row .invoice-tag-group { display: flex; max-width: 240px; }
 .batch-line > .batch-invoice-tags { flex: 0 1 auto; max-width: 225px; }
-.status.ready.status-with-tags { height: auto; min-height: 34px; padding-block: 4px; }
+.status.ready.status-with-tags { height: auto; min-height: 34px; padding-block: 4px; flex-wrap: wrap; }
 .status-with-tags .invoice-tag-group { max-width: min(220px, 44%); }
 .status-with-tags .status-name { min-width: 0; }
 

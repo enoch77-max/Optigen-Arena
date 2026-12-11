@@ -1,13 +1,16 @@
-# Prompt Gen
+# Optigen
 
 Single and batch optical prompt generation, with shared database storage across devices.
+
+Optigen keeps the existing workspace, database binding, and browser storage identifiers, so
+existing data and older backup files remain compatible after the rebrand.
 
 ## Cloudflare Pages: shared data on every device
 
 1. In Cloudflare, create a D1 database named `prompt-gen` (Workers & Pages → D1).
 2. Open your Pages project → Settings → Bindings → D1 database binding. Set the variable name to `DB` and select that database. Use the same database for production and preview if you want both to share data.
 3. Connect this repository to Pages. Build command: `npx next build`. Output directory: `out`. Framework preset: None. The `functions/api/[[path]].ts` file provides the API; deploy the repository (not just the `out` folder) so Pages includes Functions. The active repository has no `wrangler.toml`, so dashboard bindings are used. If you prefer code-based configuration, copy `wrangler.example.toml` to `wrangler.toml` and fill in your D1 database ID.
-4. Deploy. The schema is created automatically by Drizzle on first use. For manual setup, apply `migrations/0001_shared_workspaces.sql` and `migrations/0002_workspace_entries.sql` in D1's console, in that order.
+4. Apply `migrations/0001_shared_workspaces.sql`, `migrations/0002_workspace_entries.sql`, and `migrations/0004_generation_requests.sql` in D1's console, in order. The demo seed in `0003_demo_data.sql` is optional. Then deploy.
 5. Open the same Pages URL on every device. Invoice numbers, date, remarks, queue, drafts and history now come from D1, not from a browser. The cloud icon shows connection status and revision.
 
 Optional privacy: set a `WORKSPACE_KEY` secret in Pages and enter that same key in the cloud panel on every device, or use its Copy link button. The key is stored in the URL fragment (not sent to the server as part of the URL). Without a key, the deployment uses one default shared workspace. Use a key if the URL is public.
@@ -119,15 +122,15 @@ stability across 5,000 invoice numbers.
 
 ## Archive and tags
 
-History opens on **All records** (active invoices). Archived invoices are reached three ways:
-the red **Archive** tab in the History view switcher (it shows how many are archived), the
+Records opens on **All records** (active invoices). Archived invoices are reached three ways:
+the red **Archive** tab in the Records view switcher (it shows how many are archived), the
 **Archive** entry in the top-bar **More** menu (works from any tab), or the **View archive**
 shortcut that appears in the confirmation after you archive something. The Archive view lists
 archived invoices with their original prompts, tags, notes, Done/Paid states and
 batch membership, plus the date they were archived. The row's **More actions** menu can archive
 or restore one invoice. For several, check the invoices explicitly and use the red archive or
 restore icon in the selection toolbar.
-Switching between All records, Batches and Archive never auto-selects invoices. Archive
+Switching between All records, Record stack and Archive never auto-selects invoices. Archive
 and restore changes appear in the invoice activity log and sync across devices. Archived invoices
 are included in backups; CSV exports include an archive flag and timestamp. **Delete active
 history** keeps archived invoices; **Empty archive** permanently deletes only archived invoices
@@ -167,16 +170,19 @@ icons with accessible names and hover descriptions. On smaller phones, **Copy na
 prompts**, **Save as batch**, export and permanent deletion are available through the More icon.
 The old separate "mark pending/unpaid" menu entries were removed.
 
-Use the small note icon in a History row to expand an inline note editor. Notes autosave as you
-type, show a quiet one-line preview under the buyer, and can be found through History search.
+Use the small note icon in a Records row to expand an inline note editor. Notes autosave as you
+type, show a quiet one-line preview under the buyer, and can be found through Records search.
 If a save fails, the note stays in the editor with a Retry button. Use **Add remark** under the
 saved remark chips to add a new preset; the choice and preset list are shared across devices.
 
 ## Date added, filters and activity
 
-The small **Added** date under each History invoice is the original generation time in your
-device’s local calendar, not the fixed **Invoice date**. Editing a note or status does not change
-it. Older backups without a creation timestamp show **Added —**; no dates are invented.
+The small **Added** date under each Records invoice is the original generation time in your
+device’s local calendar, separate from the **Invoice date** used in both prompts. Editing a record's
+name or date (from the single result bar, a batch row, a Records row, the row menu, or the bulk
+toolbar's **Edit prompt date…**) updates the saved record and rebuilds both Prompt 1 and Prompt 2
+without touching **Added**, invoice amounts, or eye values. Older backups without a creation
+timestamp show **Added —**; no dates are invented.
 
 Click **Date filter** to filter by date added (default) or invoice date. Choose a day, an inclusive
 range, Today, Yesterday, Last 7 days or Last 30 days. A range may have just a start or end.
@@ -185,7 +191,7 @@ write. Typing a date in the search box still searches the invoice date.
 
 ### Selecting multiple invoices
 
-On desktop, left-click and drag across the empty part of History or a generated batch row to
+On desktop, left-click and drag across the empty part of Records or a generated batch row to
 select a continuous range. A plain click on an empty part of a row selects only that row;
 Ctrl/Cmd-click or Ctrl/Cmd-drag adds to the current selection. Click one checkbox and then
 Shift-click another to include every **displayed** row between them; additional Shift-clicks
@@ -197,7 +203,7 @@ scrolling stays unchanged.
 When a list or its checkboxes have keyboard focus, Up/Down moves through records,
 Shift+Up/Down extends the selection, Space toggles the focused checkbox,
 Ctrl/Cmd+A selects the visible rows, and Esc clears the selection. From elsewhere, Ctrl/Cmd+K
-opens History search; / focuses search while in History, G opens Generate from History, R
+opens Records search; / focuses search while in Records, G opens Generator from Records, R
 refreshes, and ? opens the shortcut reference. These and the mouse gestures are listed under
 the top-right three-dot **More options > Keyboard shortcuts** menu.
 
@@ -238,15 +244,31 @@ Switch to Batch and enter one name per line. Numbered lists, commas, semicolons 
 
 ## Batch management
 
-The selection mode switch chooses what the selection covers:
+**Records** is the landing (first) tab and opens in **All records** by default — never in the Record stack. The other sections are **Add** (generate prompts) and **Eye Value** (queued eye values). The view switch changes the layout, not the selection:
 
-- **Custom** — pick records yourself with the row checkboxes, including "select all matching" for the current filters.
-- **All records** — every record in History, not just the ones on screen.
-- **Batch** — select a saved batch from the dropdown; its records appear together in their original generation order. Generating a batch switches here automatically. Batch identity and original ordering are saved with the records, so the count and batch remain available after a refresh, on another device, and in backups. The currently chosen batch stays selected even if another device creates a newer one.
+- **All records** shows every active invoice as a flat list.
+- **Record stack** opens the Record Stack landing page, then lists every generation group stacked newest first, with a dated divider and record count for each. Names submitted together stay together. A separately generated name has its own **Single generation** divider, even if it shares a tag or invoice date with another group.
+- **Archive** shows archived invoices separately. Archiving or restoring an invoice does not change its generation identity.
 
-Earlier batches are recovered automatically when their records share an original generation request ID, or a precise matching creation timestamp and consecutive invoice/record numbers. The chooser marks these groups as **recovered**. If older records do not contain enough grouping information, select the ungrouped records in Custom and click **Save as batch**; this groups them without changing their names, prompts, statuses or invoice numbers. Records already in a batch cannot be silently reassigned.
+### Record Stack landing page
 
-Editing any checkbox returns to Custom and carries the current rows with it. Selections survive search/date/status changes, and the toolbar warns when selected records are outside the current view. Clear the selection at any time.
+The landing page at the top of **Record stack** is a live overview, not a static illustration:
+
+- A hero statement with a literal fan of the newest five records, each showing its invoice, buyer, date and first tag.
+- Four summary tiles: **Records**, **Stacks**, **Tag stacks** and **Archived**, each computed from the current workspace.
+- A **Tag stacks** strip with one coloured chip per tag and its record count; choosing a chip filters Records to that tag.
+- A **Stacks** grid of the six newest generation stacks with their invoice ranges, names and dates. **Show all N stacks** appears only when stacks are hidden; **View all records** returns to the flat list.
+- **New prompt** and **Search records** jump straight into the generator and search.
+
+The landing page yields to any active search, date, status or tag filter, so results are never buried under the overview.
+
+Choose **Group globally by tag** to make tags the primary sections across the entire Records, not just inside one dated generation. Every Driver invoice stays in Driver together; a newer/older single or batch cannot interrupt that section. Original generation boundaries and dates remain as subheadings inside each tag section. Untagged invoices are last. A record with multiple tags appears in every matching tag section by design; it remains one invoice, one selection, and one item in the unique-record totals. Switching back to **Generation order** restores separate date-ordered generation sections. Sorting never rewrites a record or merges different generations.
+
+The Record stack badge counts generations (including singles), while the summary counts unique records, generations, and global tag groups. In Group globally by tag, one multi-tag invoice is visibly listed under each matching tag, but its invoice, selection, and unique-record total remain singular. The footer calls out extra tag placements so those repeated group views are not mistaken for duplicate invoices. Search, status, date, and tag filters apply across the global sections. Loading more keeps generation subgroups intact.
+
+Selection is always explicit. Use a batch divider's checkbox to select its matching records, individual checkboxes for a custom selection, or **Select all matching** across all groups. Shift-click, drag, copying, and CSV export follow the displayed order. Filtering preserves explicit selections and reports selections outside the view; switching views clears selection. The row menu's **Show its batch** scrolls to that group without hiding other groups.
+
+Older batch identities and existing legacy recovery remain compatible with backups and shared storage. Historical records with no grouping information display as separate singles. If needed, select ungrouped invoices in All records and use **Save as batch** to create an explicit manual group. New submissions always carry a generation identity; separate clicks never merge just because they share a timestamp.
 
 **Copy names** copies every selected buyer name, one per line — useful for pasting into another tool. Copy prompt 1, prompt 2 or both prompts as well; prompt copies retain the exact saved text, separated by `---` in the visible order. In generated batch results, the header also offers **All names** alongside All 1 / All 2.
 
@@ -258,7 +280,7 @@ The More menu also offers spreadsheet-safe CSV export and confirmed deletion of 
 
 Use **Add tags** below the buyer input in Single or Batch. Type a label and press Enter (or click **Create**), then click **Use tags**. Created labels are reusable and get distinct, borderless colors that are saved in the shared workspace. Before generating a batch, choose shared tags for every buyer and use the small tag icon next to an individual detected name for any extra tags.
 
-After generation, use the tag icon beside an invoice number in Single results, Batch results, or History. Select multiple invoices (or a saved batch) and click **Edit tags** in the selection toolbar to add or remove labels without replacing other tags. Tags do not affect either prompt, the invoice counter, or status. History can be filtered by tag, and exports include assigned tags. Saved tag colors and assignments are included in backups and sync across devices.
+After generation, use the tag icon beside an invoice number in Single results, Batch results, or Records. Select multiple invoices (or a saved batch) and click **Edit tags** in the selection toolbar to add or remove labels without replacing other tags. Tags do not affect either prompt, the invoice counter, or status. Records can be filtered by tag, and exports include assigned tags. Saved tag colors and assignments are included in backups and sync across devices.
 
 ## Typefaces
 
@@ -272,7 +294,7 @@ To change the typeface later, replace the `.woff2` files and update the `@font-f
 
 ## Editing a name
 
-Each History row has a pencil next to the buyer name (the single-result view has one too). Type the
+Each Records row has a pencil next to the buyer name (the single-result view has one too). Type the
 corrected name and press Enter, click the checkmark, or simply click away; Escape cancels without
 saving. The name is stored in capitals and capped at 200 characters, and **both prompts are rebuilt
 automatically** from that record's own invoice number, date, remark and eye values — so Prompt 1 and

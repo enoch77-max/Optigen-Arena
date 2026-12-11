@@ -1,9 +1,10 @@
 import { applyRecordUpdate, type RecordUpdate } from "./record-activity";
 import { assignBatch } from "./batch-groups";
-import { MAX_RECORDS_PER_TAG_UPDATE, applyTagUpdates, canonicalTags, extendTagLibrary, readTagList, tagsForBuyer, type BuyerTags, type TagUpdate } from "./tags";
+import { MAX_RECORDS_PER_TAG_UPDATE, applyTagUpdates, extendTagLibrary, readTagList, tagsForBuyer, type BuyerTags, type TagUpdate } from "./tags";
 import { ConflictError, mutateWorkspace, type WorkspaceStore } from "../db/workspace-store";
-import { applyLocalImport, applyLocalUndo, createDefaultWorkspace, MAX_INVOICE, normalizeWorkspace, normalizeWorkspaceDrafts, planGeneration } from "./local-store";
+import { applyLocalImport, applyLocalUndo, createDefaultWorkspace, MAX_INVOICE, nextEntryId, normalizeWorkspace, normalizeWorkspaceDraftPatch } from "./local-store";
 import { isValidDate, MAX_BATCH, normalizeName, parsePrescriptions } from "./prescriptions";
+import { applyRequestedGeneration, type GenerationRequest } from "./generation";
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 
@@ -52,9 +53,20 @@ export async function workspaceApi(request: Request, store: WorkspaceStore | nul
         }
         return json(await mutateWorkspace(store, key, fallback, () => ({ data, result: { dbAvailable: true, restored: true } })));
       }
-      const drafts = normalizeWorkspaceDrafts(body.drafts);
-      if (drafts) {
-        return json(await mutateWorkspace(store, key, fallback, (current) => ({ data: { ...current, drafts }, result: { dbAvailable: true } })));
+      if (body.drafts !== undefined) {
+        const drafts = normalizeWorkspaceDraftPatch(body.drafts);
+        if (!drafts) return json({ error: "Invalid drafts." }, 400);
+        if (store.patchDrafts) {
+          const receipt = await store.patchDrafts(key, drafts);
+          if (receipt) return json({ dbAvailable: true, receipt });
+        }
+        return json(await mutateWorkspace(store, key, fallback, (current) => {
+          const data = {
+            ...current,
+            drafts: { singleName: "", batchText: "", importText: "", ...current.drafts, ...drafts },
+          };
+          return { data, result: { dbAvailable: true, drafts: data.drafts } };
+        }));
       }
       const patch = Object.fromEntries(Object.entries(body).filter(([key]) => ["date", "nextInvoice", "remark", "remarkPresets"].includes(key))) as Partial<typeof fallback.settings>;
       if (patch.date !== undefined && (typeof patch.date !== "string" || !isValidDate(patch.date))) return json({ error: "Select a valid date." }, 400);
@@ -71,8 +83,9 @@ export async function workspaceApi(request: Request, store: WorkspaceStore | nul
       if (!names.length || names.length > MAX_BATCH || names.some((name: string) => name.length > 200)) return json({ error: `Enter 1–${MAX_BATCH} names, up to 200 characters each.` }, 400);
       if (typeof body.date !== "string" || !isValidDate(body.date)) return json({ error: "Select a valid date." }, 400);
       if (typeof body.remark !== "string" || !body.remark.trim() || body.remark.length > 150) return json({ error: "Enter a remark of 1–150 characters." }, 400);
-      const requestId = typeof body.requestId === "string" ? body.requestId : "";
-      if (requestId.length > 200) return json({ error: "Request ID is too long." }, 400);
+      const suppliedRequestId = typeof body.requestId === "string" ? body.requestId : "";
+      if (suppliedRequestId.length > 200) return json({ error: "Request ID is too long." }, 400);
+      const requestId = suppliedRequestId || crypto.randomUUID();
       if (body.generationMode !== undefined && body.generationMode !== "single" && body.generationMode !== "batch") return json({ error: "Invalid generation mode." }, 400);
       // One stable identity for the entire request, including retries and single-name batches.
       const batchId = body.generationMode === "batch" || names.length > 1 ? `batch:${requestId || crypto.randomUUID()}` : undefined;
@@ -89,25 +102,16 @@ export async function workspaceApi(request: Request, store: WorkspaceStore | nul
         }
       }
       const tagsByName = names.map((name: string) => tagsForBuyer(commonTags, buyerTags, name));
-      const labels = tagsByName.flat();
+      const generationRequest: GenerationRequest = {
+        names, date: body.date, remark: body.remark.trim(), tagsByName, requestId, batchId,
+      };
+      if (store.generateRecords) {
+        const generated = await store.generateRecords(key, generationRequest);
+        if (generated) return json({ dbAvailable: true, ...generated });
+      }
       return json(await mutateWorkspace(store, key, fallback, (current) => {
-        const duplicate = requestId ? current.history.filter((item) => item.requestId === requestId) : [];
-        if (duplicate.length) return { data: current, result: { dbAvailable: true, generations: duplicate.slice().reverse(), generation: duplicate[0], settings: current.settings, replayed: true } };
-        const library = extendTagLibrary(current.settings.tagLibrary, labels);
-        const inputs = names.map((name: string, index: number) => ({
-          name, date: body.date, remark: body.remark.trim(), tags: canonicalTags(tagsByName[index], library),
-        }));
-        const plan = planGeneration(current, inputs, batchId);
-        if (!plan) throw new Error("Not enough eye values for every name, or the invoice limit was reached.");
-        const generations = plan.generations.map((item) => requestId ? { ...item, requestId } : item);
-        const data = {
-          ...current,
-          settings: { ...current.settings, date: body.date as string, remark: body.remark.trim(), nextInvoice: plan.nextInvoice,
-            ...(library.length ? { tagLibrary: library } : {}) },
-          queue: current.queue.slice(plan.used),
-          history: [...generations.slice().reverse(), ...current.history],
-        };
-        return { data, result: { dbAvailable: true, generations: generations.slice().reverse(), generation: generations[generations.length - 1], settings: data.settings, replayed: false } };
+        const { data, result } = applyRequestedGeneration(current, generationRequest, nextEntryId(current.history));
+        return { data, result: { dbAvailable: true, ...result } };
       }));
     }
     if (path === "/api/batches" && method === "POST") {
@@ -193,6 +197,10 @@ export async function workspaceApi(request: Request, store: WorkspaceStore | nul
           if (typeof row.name !== "string" || !normalizeName(row.name)) return json({ error: "Enter a buyer name." }, 400);
           if (normalizeName(row.name).length > 200) return json({ error: "Names must be 200 characters or fewer." }, 400);
           patch.name = row.name;
+        }
+        if (row.date !== undefined) {
+          if (typeof row.date !== "string" || !isValidDate(row.date.trim())) return json({ error: "Select a valid date." }, 400);
+          patch.date = row.date.trim();
         }
         if (Object.keys(patch).length < 2) return json({ error: "Nothing to update." }, 400);
         updates.set(row.id, { ...updates.get(row.id), ...patch });

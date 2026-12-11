@@ -6,7 +6,7 @@ export type CopySelection = "one" | "two" | "both" | "names";
 export type SelectionMode = "custom" | "all" | "batch";
 export const SELECTION_MODES: Array<{ key: SelectionMode; label: string; title: string }> = [
   { key: "custom", label: "Custom", title: "Pick records yourself with the checkboxes" },
-  { key: "all", label: "All records", title: "Every record in History" },
+  { key: "all", label: "All records", title: "Every saved record" },
   { key: "batch", label: "Batch", title: "Choose a saved batch of records" },
 ];
 

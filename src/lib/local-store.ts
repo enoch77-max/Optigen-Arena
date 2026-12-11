@@ -118,6 +118,20 @@ export function normalizeWorkspaceDrafts(raw: unknown): WorkspaceDrafts | undefi
   };
 }
 
+/**
+ * Draft autosaves are partial: an omitted importText must not erase a large local paste
+ * (or an older chunked server draft). Unknown fields are ignored just like full drafts.
+ */
+export function normalizeWorkspaceDraftPatch(raw: unknown): Partial<WorkspaceDrafts> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const patch: Partial<WorkspaceDrafts> = {};
+  if (typeof raw.singleName === "string") patch.singleName = raw.singleName.slice(0, 200);
+  if (typeof raw.batchText === "string") patch.batchText = raw.batchText.slice(0, 10000);
+  if (typeof raw.importText === "string") patch.importText = raw.importText.slice(0, 1000000);
+  if (raw.tags !== undefined) patch.tags = normalizeTagDraft(raw.tags);
+  return patch;
+}
+
 /** Turns anything (stored data, a server response, a backup file) into a well-formed workspace. */
 export function normalizeWorkspace(raw: unknown): WorkspaceData {
   const defaults = createDefaultWorkspace();
@@ -429,17 +443,28 @@ export function planGeneration(
   inputs: GenerationInput[],
   batchId?: string,
 ): { generations: Generation[]; nextInvoice: number; used: number } | null {
+  return planGenerationFromRows(workspace.settings, workspace.queue, nextEntryId(workspace.history), inputs, batchId);
+}
+
+/** Row-level variant: only settings, consumed queue rows and the next history ID are needed. */
+export function planGenerationFromRows(
+  settings: Settings,
+  queue: QueueEntry[],
+  nextHistoryId: number,
+  inputs: GenerationInput[],
+  batchId?: string,
+): { generations: Generation[]; nextInvoice: number; used: number } | null {
   if (!inputs.length) return null;
-  if (inputs.length > workspace.queue.length) return null;
-  const start = workspace.settings.nextInvoice;
+  if (inputs.length > queue.length) return null;
+  const start = settings.nextInvoice;
   if (start + inputs.length - 1 > MAX_INVOICE) return null;
 
   const stamp = new Date().toISOString();
-  const firstId = nextEntryId(workspace.history);
+  const firstId = nextHistoryId;
   const generations = inputs.map((input, index) => {
     const name = normalizeName(input.name);
     const invoiceNumber = start + index;
-    const prescription = workspace.queue[index].prescription;
+    const prescription = queue[index].prescription;
     return {
       id: firstId + index,
       name,
@@ -462,7 +487,7 @@ export function planGeneration(
 
 /** Adds a batch to history in one save. The newest prompt is first, the same as single generations. */
 export function commitLocalBatch(workspace: WorkspaceData, inputs: GenerationInput[], date: string, remark: string): WorkspaceData {
-  const plan = planGeneration(workspace, inputs);
+  const plan = planGeneration(workspace, inputs, `batch:${crypto.randomUUID()}`);
   if (!plan) throw new Error("Not enough eye values queued for every name.");
   const labels = plan.generations.flatMap((item) => item.tags ?? []);
   return {
@@ -479,8 +504,9 @@ export function applyLocalGeneration(
   input: GenerationInput,
 ): { workspace: WorkspaceData; generation: Generation } {
   const plan = planGeneration(workspace, [input]);
-  if (!plan) throw new Error(workspace.queue.length ? "Invoice limit reached. Set a new number." : "Queue is empty. Add eye values first.");
-  const generation = plan.generations[0];
+  if (!plan) throw new Error(workspace.queue.length ? "Invoice limit reached. Set a new number." : "Eye Value is empty. Add eye values first.");
+  // Keep separate clicks separate even if their timestamps happen to match.
+  const generation = { ...plan.generations[0], requestId: crypto.randomUUID() };
   return {
     generation,
     workspace: {
@@ -532,5 +558,7 @@ export function parseBackupJson(raw: string): WorkspaceData {
     settings: data.settings,
     queue: data.queue.map((item, index) => ({ ...item, id: index + 1 })),
     history: data.history.map((item, index) => ({ ...item, id: total - index })),
+    // A backup round trip must not silently drop the text the user was typing.
+    drafts: data.drafts,
   };
 }

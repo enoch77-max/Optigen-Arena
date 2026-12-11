@@ -5,10 +5,10 @@ import { PwaRegister } from "@/components/pwa-register";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Prompt Gen",
-  description: "Minimal optical prompt generator",
+  title: "Optigen",
+  description: "Generate optical prompts and keep your workspace in sync with Optigen.",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "Prompt Gen", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "Optigen", statusBarStyle: "default" },
   icons: {
     icon: [
       { url: "/icons/favicon-32x32.png", sizes: "32x32", type: "image/png" },
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 // Standalone display colour: matches the app's light background so the installed
 // window and the browser chrome blend into one surface.
-export const viewport: Viewport = { themeColor: "#f4f6fb" };
+export const viewport: Viewport = { themeColor: "#f4f6fb", viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   // Self-hosted fonts: ask the browser for the Latin faces while the page HTML is still

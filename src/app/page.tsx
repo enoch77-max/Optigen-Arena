@@ -38,10 +38,16 @@ import {
 } from "@/lib/eye-values";
 import { selectRange, selectedCsv, selectedInViewOrder, selectedText, setScopeSelection, type CopySelection } from "@/lib/batch-management";
 import { assignBatch, collectBatches, type BatchGroup } from "@/lib/batch-groups";
+import {
+  collectGenerationGroups, generationGroupId, groupHistoryByTag, groupHistoryHits, globalTagRows, historyGroupRows,
+  takeGlobalTagPage, takeHistoryGroupPage, type HistoryDisplayRow, type WithinBatchOrder,
+} from "@/lib/history-groups";
+import { HistoryGroupHeading, HistoryTagBatchHeading, HistoryTagHeading } from "@/components/history-group-heading";
+import { RecordStackLanding } from "@/components/record-stack-landing";
 import { AddedDate, InvoiceActivity } from "@/components/invoice-activity";
 import { HistoryDateFilter } from "@/components/history-date-filter";
 import { ALL_HISTORY_DATES, type HistoryDateRange } from "@/lib/history-dates";
-import { applyRecordUpdate, renameRecord, type RecordReceipt } from "@/lib/record-activity";
+import { applyRecordUpdate, renameRecord, updateRecordDate, type RecordReceipt } from "@/lib/record-activity";
 import {
   applyTagUpdates, canonicalTags, EMPTY_TAG_DRAFT, extendTagLibrary, MAX_RECORDS_PER_TAG_UPDATE,
   tagKey, tagsForBuyer, tagSuggestions, type TagDraft, type TagReceipt, type TagUpdate,
@@ -51,6 +57,9 @@ import "@/components/history-dates.css";
 import "./history-list.css";
 import { searchHistory, type Range, type StatusFilter } from "@/lib/search";
 import { keyFromLink, saveWorkspaceKey, workspaceKey } from "@/lib/sync-client";
+import { applyGenerationReceipt, canApplyGenerationReceipt, type GenerationApiResult } from "@/lib/generation";
+import { cacheDrafts, loadCachedDrafts, MAX_SHARED_IMPORT_DRAFT, sharedDraftPatch } from "@/lib/drafts";
+import { POLL_FAILURE_LIMIT, reconnectDelay, withBackoff } from "@/lib/retry";
 
 type Tab = "generate" | "queue" | "history";
 type Mode = "loading" | "local" | "db" | "offline";
@@ -59,7 +68,7 @@ type TagTarget = { kind: "form"; mode: FormMode } | { kind: "buyer"; name: strin
 type ToastAction = { label: string; run: () => void };
 type Toast = { id: number; message: string; isError: boolean; action?: ToastAction };
 type CopyState = { id: number | null; p1: boolean; p2: boolean };
-type RecordPatch = { done?: boolean; paid?: boolean; aiGenerated?: boolean; archived?: boolean; note?: string; name?: string };
+type RecordPatch = { done?: boolean; paid?: boolean; aiGenerated?: boolean; archived?: boolean; note?: string; name?: string; date?: string };
 type SelectionScope = "history" | "batch";
 type DragGesture = {
   pointerId: number;
@@ -162,10 +171,12 @@ function PromptCard({ step, title, tag, text, ready, copied, next, onCopy }: {
   );
 }
 
-function NameEditor({ id, value, onChange, onSave, onCancel, compact = false }: {
+function RecordEditor({ id, name, date, onNameChange, onDateChange, onSave, onCancel, compact = false }: {
   id: number;
-  value: string;
-  onChange: (value: string) => void;
+  name: string;
+  date: string;
+  onNameChange: (value: string) => void;
+  onDateChange: (value: string) => void;
   onSave: () => void;
   onCancel: () => void;
   compact?: boolean;
@@ -175,27 +186,40 @@ function NameEditor({ id, value, onChange, onSave, onCancel, compact = false }: 
       <span className="inp name-editor-input">
         <input
           id={`name-edit-${id}`}
-          value={value}
+          value={name}
           maxLength={200}
           autoComplete="off"
           spellCheck={false}
           aria-label="Edit buyer name"
           placeholder="BUYER NAME"
-          onChange={(event) => onChange(event.target.value.toUpperCase())}
+          onChange={(event) => onNameChange(event.target.value.toUpperCase())}
           onKeyDown={(event) => {
             if (event.key === "Enter") { event.preventDefault(); onSave(); }
             if (event.key === "Escape") { event.preventDefault(); onCancel(); }
           }}
-          // Keep focus off the input so Save/Cancel clicks register; clicking elsewhere commits too.
-          onBlur={() => onSave()}
         />
       </span>
-      <button type="button" className="in-btn name-editor-save" onMouseDown={(event) => event.preventDefault()} onClick={onSave} title="Save name and rebuild prompts" aria-label="Save name">
-        <Check size={14} />
-      </button>
-      <button type="button" className="in-btn" onMouseDown={(event) => event.preventDefault()} onClick={onCancel} title="Cancel" aria-label="Cancel editing">
-        <X size={14} />
-      </button>
+      <span className="inp name-editor-date">
+        <input
+          id={`date-edit-${id}`}
+          type="date"
+          value={date}
+          aria-label="Edit prompt date"
+          onChange={(event) => onDateChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") { event.preventDefault(); onSave(); }
+            if (event.key === "Escape") { event.preventDefault(); onCancel(); }
+          }}
+        />
+      </span>
+      <span className="name-editor-actions">
+        <button type="button" className="in-btn name-editor-save" onClick={onSave} title="Save changes and rebuild prompts" aria-label="Save changes">
+          <Check size={14} />
+        </button>
+        <button type="button" className="in-btn" onClick={onCancel} title="Cancel" aria-label="Cancel editing">
+          <X size={14} />
+        </button>
+      </span>
     </span>
   );
 }
@@ -283,7 +307,7 @@ function WorkStatus({ item, onToggle }: { item: Generation; onToggle: (id: numbe
 export default function HomePage() {
   const [ws, setWs] = useState<WorkspaceData>(createDefaultWorkspace);
   const [mode, setMode] = useState<Mode>("loading");
-  const [tab, setTab] = useState<Tab>("generate");
+  const [tab, setTab] = useState<Tab>("history");
   const [formMode, setFormMode] = useState<FormMode>("single");
   const [name, setName] = useState("");
   const [batchText, setBatchText] = useState("");
@@ -299,7 +323,7 @@ export default function HomePage() {
   const [importMode, setImportMode] = useState<"append" | "replace">("append");
   const [search, setSearch] = useState("");
   const [historyShown, setHistoryShown] = useState(HISTORY_PAGE);
-  // History selection & view are completely separate from Generate's batch results,
+  // Records selection & view are completely separate from Generator's batch results,
   // and nothing is ever auto-selected without the user checking a box.
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [batchSelectedIds, setBatchSelectedIds] = useState<Set<number>>(() => new Set());
@@ -310,7 +334,8 @@ export default function HomePage() {
   const checkboxClickRef = useRef<{ id: number; scope: SelectionScope; shift: boolean } | null>(null);
   const dragRef = useRef<DragGesture | null>(null);
   const [historyView, setHistoryView] = useState<HistoryView>("all");
-  const [historyBatchId, setHistoryBatchId] = useState<string | null>(null);
+  const [withinBatchOrder, setWithinBatchOrder] = useState<WithinBatchOrder>("generation");
+  const [focusedHistoryGroupId, setFocusedHistoryGroupId] = useState<string | null>(null);
   const [generatedBatchId, setGeneratedBatchId] = useState<string | null>(null);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -320,6 +345,9 @@ export default function HomePage() {
   const [openNoteId, setOpenNoteId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [editingDate, setEditingDate] = useState("");
+  const [bulkDateTarget, setBulkDateTarget] = useState<number[] | null>(null);
+  const [bulkDateValue, setBulkDateValue] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
   const [noteState, setNoteState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [remarkAdding, setRemarkAdding] = useState(false);
@@ -342,7 +370,7 @@ export default function HomePage() {
   const [eyeDrafts, setEyeDrafts] = useState<Record<number, Prescription>>({});
   const [eyeState, setEyeState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [previewNext, setPreviewNext] = useState(false);
-  // The Generate window on the History tab, and the invoice it produced last.
+  // The Generator window on the Records tab, and the invoice it produced last.
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickDone, setQuickDone] = useState<number | null>(null);
   const eyeDraftsRef = useRef<Record<number, Prescription>>({});
@@ -354,10 +382,15 @@ export default function HomePage() {
   const generationRequest = useRef<string | null>(null);
   const groupingRequest = useRef<{ ids: string; requestId: string } | null>(null);
   const syncFailures = useRef(0);
+  const pollInFlight = useRef(false);
 
   const wsRef = useRef(ws);
   const modeRef = useRef<Mode>("loading");
   const pendingPatch = useRef<Promise<void>>(Promise.resolve());
+  // Typed drafts are deliberately not on the critical write chain used by Generate.
+  const pendingDrafts = useRef<Promise<void>>(Promise.resolve());
+  const connectTask = useRef<Promise<void> | null>(null);
+  const importTextRef = useRef("");
   const nameRef = useRef<HTMLInputElement>(null);
   const batchRef = useRef<HTMLTextAreaElement>(null);
   const importRef = useRef<HTMLTextAreaElement>(null);
@@ -434,15 +467,18 @@ export default function HomePage() {
     const pending: BatchGroup = { id, createdAt: available[0].batchCreatedAt || available[0].createdAt, records: available, recovered: false };
     return [pending, ...savedBatches];
   }, [savedBatches, batchResults]);
-  // Generate's Batch results panel tracks its own batch; History tracks its own optional batch filter.
+  // Generator keeps its latest result panel; Records always groups the entire active workspace.
   const generatedBatch = useMemo(() => generatedBatchId ? batches.find((group) => group.id === generatedBatchId) ?? null : null, [batches, generatedBatchId]);
   const currentBatchRecords = useMemo(() => generatedBatch?.records ?? [], [generatedBatch]);
-  const historyBatch = useMemo(() => historyBatchId ? batches.find((group) => group.id === historyBatchId) ?? null : batches[0] ?? null, [batches, historyBatchId]);
-  const historyBatchRecords = useMemo(() => historyBatch?.records ?? [], [historyBatch]);
+  const generationGroups = useMemo(() => collectGenerationGroups(activeHistory), [activeHistory]);
+  const tagStackSummaries = useMemo(() => tagLabels
+    .map((tag) => ({ tag, count: activeHistory.filter((item) => item.tags?.some((entry) => tagKey(entry) === tagKey(tag))).length }))
+    .filter((entry) => entry.count > 0)
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)), [tagLabels, activeHistory]);
 
   useEffect(() => {
     // If another device archives/restores an invoice, do not leave an invisible row selected.
-    const visible = new Set((historyView === "archive" ? archivedHistory : historyView === "batch" ? historyBatchRecords : activeHistory).map((item) => item.id));
+    const visible = new Set((historyView === "archive" ? archivedHistory : activeHistory).map((item) => item.id));
     const inBatch = new Set(currentBatchRecords.map((item) => item.id));
     const keep = (current: Set<number>, allowed: Set<number>) => {
       if (![...current].some((id) => !allowed.has(id))) return current;
@@ -450,11 +486,10 @@ export default function HomePage() {
     };
     setSelectedIds((current) => keep(current, visible));
     setBatchSelectedIds((current) => keep(current, inBatch));
-  }, [activeHistory, archivedHistory, currentBatchRecords, historyBatchRecords, historyView]);
+  }, [activeHistory, archivedHistory, currentBatchRecords, historyView]);
 
-  // History shows all records by default; Batches view filters to one saved batch without selecting anything.
-  const historyForSearch = useMemo(() => historyView === "batch" ? historyBatchRecords : historyView === "archive" ? archivedHistory : activeHistory,
-    [historyView, historyBatchRecords, archivedHistory, activeHistory]);
+  // Record stack is a layout, not a filter: counts and search cover the same records as All records.
+  const historyForSearch = historyView === "archive" ? archivedHistory : activeHistory;
   const deferredSearch = useDeferredValue(search);
   const historyForTag = useMemo(() => {
     if (tagFilter === "untagged") return historyForSearch.filter((item) => !item.tags?.length);
@@ -463,16 +498,46 @@ export default function HomePage() {
   }, [historyForSearch, tagFilter]);
   const searchResult = useMemo(() => searchHistory(historyForTag, deferredSearch, statusFilter, dateRange), [historyForTag, deferredSearch, statusFilter, dateRange]);
   const filteredHistory = searchResult.hits;
-  const visibleHistoryIds = useMemo(() => filteredHistory.slice(0, historyShown).map(({ item }) => item.id), [filteredHistory, historyShown]);
+  const historyGroups = useMemo(() => historyView === "batch" && withinBatchOrder === "generation"
+    ? groupHistoryHits(generationGroups, searchResult.hits) : [],
+  [historyView, withinBatchOrder, generationGroups, searchResult.hits]);
+  const globalTagGroups = useMemo(() => historyView === "batch" && withinBatchOrder === "tags"
+    ? groupHistoryByTag(generationGroups, searchResult.hits, tagLibrary, tagFilter.startsWith("tag:") ? tagFilter.slice(4) : "") : [],
+  [historyView, withinBatchOrder, generationGroups, searchResult.hits, tagLibrary, tagFilter]);
+  const filteredGenerationGroupCount = useMemo(() => new Set(searchResult.hits.map(({ item }) => generationGroupId(item))).size,
+    [searchResult.hits]);
+  const visibleHistoryGroups = useMemo(() => takeHistoryGroupPage(historyGroups, historyShown), [historyGroups, historyShown]);
+  const visibleGlobalTagGroups = useMemo(() => takeGlobalTagPage(globalTagGroups, historyShown), [globalTagGroups, historyShown]);
+  const historyDisplayRows = useMemo<HistoryDisplayRow[]>(() => historyView === "batch"
+    ? withinBatchOrder === "tags" ? globalTagRows(visibleGlobalTagGroups) : historyGroupRows(visibleHistoryGroups)
+    : filteredHistory.slice(0, historyShown).map((hit) => ({ kind: "record", key: `record:${hit.item.id}`, hit })),
+  [historyView, withinBatchOrder, visibleHistoryGroups, visibleGlobalTagGroups, filteredHistory, historyShown]);
+  const visibleHistoryIds = useMemo(() => [...new Set(historyDisplayRows.flatMap((row) => row.kind === "record" ? [row.hit.item.id] : []))], [historyDisplayRows]);
+  const visibleRecordRowCount = useMemo(() => historyDisplayRows.filter((row) => row.kind === "record").length, [historyDisplayRows]);
+  const totalRecordRowCount = withinBatchOrder === "tags" && historyView === "batch"
+    ? globalTagGroups.reduce((count, group) => count + group.hits.length, 0)
+    : filteredHistory.length;
+  const displayedGroupCount = withinBatchOrder === "tags" && historyView === "batch"
+    ? new Set(visibleGlobalTagGroups.flatMap((group) => group.batches.map(({ batch }) => batch.id))).size
+    : visibleHistoryGroups.length;
   const visibleBatchIds = useMemo(() => currentBatchRecords.map(({ id }) => id), [currentBatchRecords]);
-  const filtersActive = searchResult.hasQuery || statusFilter !== "all" || !!tagFilter || historyView !== "all";
+  const filtersActive = searchResult.hasQuery || statusFilter !== "all" || !!tagFilter;
   const historyScope = useMemo(() => filteredHistory.map((hit) => hit.item), [filteredHistory]);
   const batchScope = useMemo(() => tab === "history" ? historyScope : formMode === "batch" ? currentBatchRecords : [], [tab, historyScope, formMode, currentBatchRecords]);
   const scopeIds = useMemo(() => batchScope.map((item) => item.id), [batchScope]);
   // Selection is strictly what the user explicitly checked on the current tab.
   const activeSelection = tab === "history" ? selectedIds : batchSelectedIds;
   const scopeSelected = useMemo(() => scopeIds.reduce((count, id) => count + Number(activeSelection.has(id)), 0), [scopeIds, activeSelection]);
-  const selectionOrder = tab === "history" ? historyScope : currentBatchRecords;
+  const displayedHistoryOrder = useMemo(() => {
+    const seen = new Set<number>();
+    const ordered = historyDisplayRows.flatMap((row) => {
+      if (row.kind !== "record" || seen.has(row.hit.item.id)) return [];
+      seen.add(row.hit.item.id);
+      return [row.hit.item];
+    });
+    return [...ordered, ...historyScope];
+  }, [historyDisplayRows, historyScope]);
+  const selectionOrder = tab === "history" ? displayedHistoryOrder : currentBatchRecords;
   const selectedRecords = useMemo(() => selectedInViewOrder(history, selectionOrder, activeSelection), [history, selectionOrder, activeSelection]);
   // Displayed AI-used drives the "Prompt used" toggle: Done counts as used.
   const aiSelectedCount = useMemo(() => selectedRecords.filter((item) => item.done === true || item.aiGenerated === true).length, [selectedRecords]);
@@ -647,7 +712,7 @@ export default function HomePage() {
     selectionAnchorRef.current.history = null;
     setActivityId(null);
     setEditingId(null);
-    if (view === "batch" && historyBatch) setHistoryBatchId(historyBatch.id);
+    setFocusedHistoryGroupId(null);
     setHistoryView(view);
     setHistoryShown(HISTORY_PAGE);
   }
@@ -660,10 +725,48 @@ export default function HomePage() {
   function chooseBatch(id: string) {
     setSelectedIds(new Set());
     selectionAnchorRef.current.history = null;
-    setHistoryBatchId(id);
+    setTab("history");
     setHistoryView("batch");
-    setHistoryShown(HISTORY_PAGE);
+    setSearch("");
+    setStatusFilter("all");
+    setDateRange(ALL_HISTORY_DATES);
+    setTagFilter("");
+    let displayRowsThroughGroup = 0;
+    if (withinBatchOrder === "tags") {
+      const allHits = searchHistory(activeHistory, "", "all").hits;
+      const tagGroups = groupHistoryByTag(generationGroups, allHits, tagLibrary);
+      let found = false;
+      for (const tagGroup of tagGroups) {
+        displayRowsThroughGroup += tagGroup.hits.length;
+        if (tagGroup.batches.some(({ batch }) => batch.id === id)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) displayRowsThroughGroup = activeHistory.length;
+    } else {
+      for (const group of generationGroups) {
+        displayRowsThroughGroup += group.records.length;
+        if (group.id === id) break;
+      }
+    }
+    setHistoryShown(Math.max(HISTORY_PAGE, displayRowsThroughGroup));
+    setFocusedHistoryGroupId(id);
   }
+
+  useEffect(() => {
+    if (!focusedHistoryGroupId || tab !== "history" || historyView !== "batch") return;
+    const timer = window.setTimeout(() => {
+      const node = document.getElementById(`generation-group-${encodeURIComponent(focusedHistoryGroupId)}`) ??
+        [...document.querySelectorAll<HTMLElement>("[data-generation-group]")]
+          .find((element) => element.dataset.generationGroup === focusedHistoryGroupId);
+      if (!node) return;
+      node.scrollIntoView({ block: "start", behavior: "auto" });
+      node.focus({ preventScroll: true });
+      setFocusedHistoryGroupId(null);
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [focusedHistoryGroupId, tab, historyView, historyShown, historyDisplayRows]);
 
   function changeSearch(value: string) {
     setSearch(value);
@@ -675,7 +778,7 @@ export default function HomePage() {
     setHistoryShown(HISTORY_PAGE);
   }
 
-  // Ctrl/⌘ + K opens History search from anywhere; "/" focuses it while on History.
+  // Ctrl/⌘ + K opens Records search from anywhere; "/" focuses it while on Records.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (document.querySelector("dialog[open], [role='dialog'][aria-modal='true']") || quickRef.current) return;
@@ -690,7 +793,7 @@ export default function HomePage() {
         searchRef.current?.focus();
       } else if ((event.key === "g" || event.key === "G") && !typing && !event.metaKey && !event.ctrlKey && !event.altKey
         && tab === "history" && (modeRef.current === "local" || modeRef.current === "db")) {
-        // G opens the Generate window without leaving History.
+        // G opens the Generator window without leaving Records.
         event.preventDefault();
         quickRef.current = true;
         setQuickDone(null);
@@ -720,7 +823,6 @@ export default function HomePage() {
     changeStatusFilter("all");
     setDateRange(ALL_HISTORY_DATES);
     setTagFilter("");
-    changeHistoryView("all");
     searchRef.current?.focus();
   }
 
@@ -732,6 +834,23 @@ export default function HomePage() {
     modeRef.current = next;
     setMode(next);
   }, []);
+
+  const updateImportText = useCallback((value: string) => {
+    importTextRef.current = value;
+    setImportText(value);
+  }, []);
+
+  /**
+   * Mirrors stored drafts into the form. Without this, whatever was typed before a backup
+   * restore or a device import stays in the inputs and the next debounced save overwrites
+   * the drafts that were just restored.
+   */
+  const adoptDrafts = useCallback((drafts: WorkspaceData["drafts"]) => {
+    setName(drafts?.singleName ?? "");
+    setBatchText(drafts?.batchText ?? "");
+    updateImportText(drafts?.importText ?? "");
+    setTagDraft(drafts?.tags ?? EMPTY_TAG_DRAFT);
+  }, [updateImportText]);
 
   /** Single place where the workspace changes: updates the screen and saves to this browser. */
   const commit = useCallback((next: WorkspaceData, options?: { save?: boolean; syncInputs?: boolean }) => {
@@ -809,57 +928,114 @@ export default function HomePage() {
     }
   }, [notify]);
 
-  const connect = useCallback(async () => {
-    const linkKey = keyFromLink();
-    if (linkKey) { saveWorkspaceKey(linkKey); window.history.replaceState(null, "", window.location.pathname); }
-    const local = await loadLocalWorkspace();
-    setLocalHasData(local.history.length > 0 || local.queue.some((item) => !item.isSample) || (local.settings.nextInvoice !== 2992 && local.settings.nextInvoice !== 3785));
-    const prefs = loadPrefs();
-    setAutoCopy(prefs.autoCopy);
-    const adoptLocal = (next: Mode) => {
-      commit(local, { save: false, syncInputs: true });
-      setResult(local.history[0] ?? null);
-      setName(local.drafts?.singleName ?? "");
-      setBatchText(local.drafts?.batchText ?? "");
-      setImportText(local.drafts?.importText ?? "");
-      setTagDraft(local.drafts?.tags ?? EMPTY_TAG_DRAFT);
-      setDraftsReady(true);
-      setCopied(NO_COPIES);
-      switchMode(next);
-    };
-    if (LOCAL_ONLY) return adoptLocal("local");
-    try {
-      let remote = await apiJson<{ dbAvailable: boolean; fresh?: boolean; storage?: string; revision?: number }>("/api/workspace");
-      if (!remote.dbAvailable) return adoptLocal("offline");
-      if (remote.fresh && !workspaceKey() && (local.history.length > 0 || local.queue.some((item) => !item.isSample) || (local.settings.nextInvoice !== 2992 && local.settings.nextInvoice !== 3785))) {
-        await apiJson("/api/workspace", { method: "PUT", body: JSON.stringify({ ...local, initial: true }) });
-        remote = await apiJson("/api/workspace");
-        notify("Your existing browser data was moved to shared storage.");
+  const connect = useCallback((options?: { attempts?: number }): Promise<void> => {
+    if (connectTask.current) return connectTask.current;
+    const task = (async () => {
+      const linkKey = keyFromLink();
+      if (linkKey) { saveWorkspaceKey(linkKey); window.history.replaceState(null, "", window.location.pathname); }
+      const local = await loadLocalWorkspace();
+      const cached = loadCachedDrafts(workspaceKey());
+      setLocalHasData(local.history.length > 0 || local.queue.some((item) => !item.isSample) || (local.settings.nextInvoice !== 2992 && local.settings.nextInvoice !== 3785));
+      const prefs = loadPrefs();
+      setAutoCopy(prefs.autoCopy);
+      const adoptLocal = (next: Mode) => {
+        const drafts = cached ?? local.drafts;
+        commit(local, { save: false, syncInputs: true });
+        setResult(local.history[0] ?? null);
+        setName(drafts?.singleName ?? "");
+        setBatchText(drafts?.batchText ?? "");
+        updateImportText(drafts?.importText ?? "");
+        setTagDraft(drafts?.tags ?? EMPTY_TAG_DRAFT);
+        setDraftsReady(true);
+        setCopied(NO_COPIES);
+        switchMode(next);
+      };
+      if (LOCAL_ONLY) return adoptLocal("local");
+      try {
+        const remote = await withBackoff(async () => {
+          let next = await apiJson<{ dbAvailable: boolean; fresh?: boolean; storage?: string; revision?: number }>("/api/workspace");
+          if (!next.dbAvailable) throw new ApiError("Database unavailable.", "server");
+          if (next.fresh && !workspaceKey() && (local.history.length > 0 || local.queue.some((item) => !item.isSample) || (local.settings.nextInvoice !== 2992 && local.settings.nextInvoice !== 3785))) {
+            await apiJson("/api/workspace", { method: "PUT", body: JSON.stringify({ ...local, initial: true }) });
+            next = await apiJson("/api/workspace");
+            notify("Your existing browser data was moved to shared storage.");
+          }
+          return next;
+        }, {
+          attempts: options?.attempts ?? 4,
+          shouldRetry: (error) => !(error instanceof ApiError && error.kind === "auth"),
+        });
+        const data = normalizeWorkspace(remote);
+        revisionRef.current = remote.revision ?? 0;
+        setRevision(revisionRef.current);
+        setStorageKind(remote.storage ?? "postgres");
+        commit(data, { syncInputs: true });
+        setResult(data.history[0] ?? null);
+        setName(data.drafts?.singleName ?? "");
+        setBatchText(data.drafts?.batchText ?? "");
+        const activeImport = importTextRef.current.length > MAX_SHARED_IMPORT_DRAFT ? importTextRef.current : "";
+        const cachedImport = cached && cached.importText.length > MAX_SHARED_IMPORT_DRAFT ? cached.importText : "";
+        updateImportText(activeImport || cachedImport || data.drafts?.importText || "");
+        setTagDraft(data.drafts?.tags ?? EMPTY_TAG_DRAFT);
+        setDraftsReady(true);
+        setCopied(NO_COPIES);
+        savePrefs({ dbSeen: true });
+        syncFailures.current = 0;
+        switchMode("db");
+      } catch (error) {
+        // Authentication is not retried. Transient failures only adopt Offline after all attempts;
+        // the background connector below keeps trying instead of requiring a manual refresh.
+        if (error instanceof ApiError && error.kind === "auth") setSyncOpen(true);
+        adoptLocal("offline");
       }
-      const data = normalizeWorkspace(remote);
-      revisionRef.current = remote.revision ?? 0;
-      setRevision(revisionRef.current);
-      setStorageKind(remote.storage ?? "postgres");
-      commit(data, { syncInputs: true });
-      setResult(data.history[0] ?? null);
-      setName(data.drafts?.singleName ?? "");
-      setBatchText(data.drafts?.batchText ?? "");
-      setImportText(data.drafts?.importText ?? "");
-      setTagDraft(data.drafts?.tags ?? EMPTY_TAG_DRAFT);
-      setDraftsReady(true);
-      setCopied(NO_COPIES);
-      savePrefs({ dbSeen: true });
-      switchMode("db");
-    } catch (error) {
-      // A server that has a database but cannot reach it must not silently fall back to browser-only data.
-      if (error instanceof ApiError && error.kind === "auth") setSyncOpen(true);
-      adoptLocal("offline");
-    }
-  }, [commit, switchMode, notify]);
+    })().finally(() => { connectTask.current = null; });
+    connectTask.current = task;
+    return task;
+  }, [commit, switchMode, notify, updateImportText]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void connect(), 0);
+    const timer = window.setTimeout(() => void connect({ attempts: 4 }), 0);
     return () => window.clearTimeout(timer);
+  }, [connect]);
+
+  // Offline is a temporary transport state, not a dead end. Retry with bounded backoff and
+  // immediately when the browser reports connectivity, without replacing the visible local copy.
+  useEffect(() => {
+    if (LOCAL_ONLY) return;
+    let disposed = false;
+    let failures = 0;
+    let timer = 0;
+    const arm = (delay = reconnectDelay(failures)) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(run, delay);
+    };
+    const run = async () => {
+      if (disposed) return;
+      if (modeRef.current === "db" || modeRef.current === "local") {
+        failures = 0;
+        arm(2500);
+        return;
+      }
+      if (navigator.onLine === false) {
+        arm(1500);
+        return;
+      }
+      await connect({ attempts: 1 });
+      if (disposed) return;
+      failures = (modeRef.current as Mode) === "db" ? 0 : failures + 1;
+      arm();
+    };
+    const online = () => {
+      failures = 0;
+      if (modeRef.current === "offline" || modeRef.current === "loading") arm(0);
+    };
+    window.addEventListener("online", online);
+    arm(1000);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", online);
+    };
   }, [connect]);
 
   // Keep several open tabs in step so an invoice number is never used twice.
@@ -878,10 +1054,11 @@ export default function HomePage() {
   // The database is authoritative. Other devices refresh without requiring a page reload.
   useEffect(() => {
     const refresh = async () => {
-      if (modeRef.current !== "db" || document.visibilityState === "hidden" || pendingCount.current) return;
+      if (modeRef.current !== "db" || document.visibilityState === "hidden" || pendingCount.current || pollInFlight.current) return;
+      pollInFlight.current = true;
       try {
         const remote = await apiJson<{ dbAvailable: boolean; revision: number; storage: string; unchanged?: boolean }>(`/api/workspace?since=${revisionRef.current}`);
-        if (!remote.dbAvailable) throw new Error("Database unavailable");
+        if (!remote.dbAvailable) throw new ApiError("Database unavailable.", "server");
         syncFailures.current = 0;
         if (pendingCount.current || remote.unchanged || remote.revision <= revisionRef.current) return;
         revisionRef.current = remote.revision;
@@ -897,35 +1074,62 @@ export default function HomePage() {
           if (data.drafts) {
             setName(data.drafts.singleName);
             setBatchText(data.drafts.batchText);
-            setImportText(data.drafts.importText);
+            if (importTextRef.current.length <= MAX_SHARED_IMPORT_DRAFT) updateImportText(data.drafts.importText);
             setTagDraft(data.drafts.tags ?? EMPTY_TAG_DRAFT);
           }
         }
         setResult((current) => current && !data.history.some((item) => item.id === current.id) ? null : current);
-      } catch { syncFailures.current += 1; if (syncFailures.current >= 2) { switchMode("offline"); notify("Shared database disconnected. Your last saved copy is still here.", true); } }
+      } catch (error) {
+        const transportLost = (error instanceof ApiError && error.kind === "missing") || navigator.onLine === false;
+        syncFailures.current = transportLost ? syncFailures.current + 1 : 0;
+        // One hiccup, two brief poll failures, or a 5xx must not discard a healthy Shared session.
+        // Network loss is demoted only after four consecutive failures; server errors keep polling.
+        if (transportLost && syncFailures.current >= POLL_FAILURE_LIMIT && modeRef.current === "db") {
+          switchMode("offline");
+          notify("Shared database disconnected. Reconnecting automatically; your last saved copy is still here.", true);
+        }
+      } finally {
+        pollInFlight.current = false;
+      }
     };
     const timer = window.setInterval(() => void refresh(), 3000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
-  }, [commit, switchMode, notify, withPendingRecords, syncRenderedRecords]);
+  }, [commit, switchMode, notify, withPendingRecords, syncRenderedRecords, updateImportText]);
 
   useEffect(() => {
-    if (!draftsReady || mode !== "db") return;
+    if (!draftsReady) return;
     const drafts = normalizeWorkspaceDrafts({ singleName: name, batchText, importText, tags: tagDraft });
-    if (JSON.stringify(wsRef.current.drafts ?? { singleName: "", batchText: "", importText: "" }) === JSON.stringify(drafts)) return;
+    if (!drafts) return;
+    const scope = workspaceKey();
+    const unchanged = JSON.stringify(wsRef.current.drafts ?? { singleName: "", batchText: "", importText: "" }) === JSON.stringify(drafts);
     const timer = window.setTimeout(() => {
-      if (modeRef.current !== "db") return;
-      pendingCount.current += 1;
-      const task = pendingPatch.current.catch(() => undefined).then(async () => {
-        try { await apiJson("/api/workspace", { method: "PATCH", body: JSON.stringify({ drafts }) }); await refreshFromDb(false); }
-        catch { /* A later edit retries; never discard the user's draft. */ }
-        finally { pendingCount.current -= 1; }
+      // Cache every draft locally, including large import text, without rewriting the workspace.
+      cacheDrafts(scope, drafts);
+      if (modeRef.current !== "db" || unchanged) return;
+      const patch = sharedDraftPatch(drafts);
+      // This chain is independent from pendingPatch: Generate never waits for this debounce/save,
+      // and a draft response never downloads the workspace again.
+      const task = pendingDrafts.current.catch(() => undefined).then(async () => {
+        try {
+          if (workspaceKey() !== scope || modeRef.current !== "db") return;
+          const { receipt } = await apiJson<{ receipt?: { baseRevision: number; revision: number } }>("/api/workspace", {
+            method: "PATCH", body: JSON.stringify({ drafts: patch }),
+          });
+          if (receipt && receipt.baseRevision === revisionRef.current) {
+            revisionRef.current = receipt.revision;
+            setRevision(receipt.revision);
+          }
+          commit({ ...wsRef.current, drafts }, { save: false });
+        } catch {
+          // The scoped local cache still has the text; a later edit or reconnection retries it.
+        }
       });
-      pendingPatch.current = task;
+      pendingDrafts.current = task;
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [name, batchText, importText, tagDraft, mode, draftsReady, refreshFromDb]);
+  }, [name, batchText, importText, tagDraft, mode, draftsReady, commit]);
 
   // Closing or backgrounding the tab finishes any write still in flight.
   useEffect(() => {
@@ -1050,7 +1254,7 @@ export default function HomePage() {
         } catch (error) {
           clearThisPatch();
           notify(errorText(error, "Could not save."), true);
-          await refreshFromDb(false).catch(() => switchMode("offline"));
+          await refreshFromDb(false).catch(() => undefined);
           throw error;
         } finally { pendingCount.current -= 1; }
       });
@@ -1285,7 +1489,7 @@ export default function HomePage() {
     if (currentQueue < names.length) {
       notify(
         currentQueue === 0
-          ? "Queue is empty. Add eye values."
+          ? "Eye Value is empty. Add eye values."
           : `${names.length} names need ${names.length} eye values, only ${currentQueue} left. Add more first.`,
         true,
       );
@@ -1341,15 +1545,41 @@ export default function HomePage() {
     }
 
     setBusy(true);
+    pendingCount.current += 1;
     try {
-      // Edited eye values are stored first, so this generation uses exactly what is on screen.
+      // Eye edits remain critical. Debounced typed drafts use pendingDrafts and are never awaited here.
       if (!(await flushEyes())) return;
       await pendingPatch.current;
       if (!generationRequest.current) generationRequest.current = crypto.randomUUID();
-      const response = await apiJson<{ generations: Generation[] }>("/api/generate", {
-        method: "POST",
-        body: JSON.stringify({ names, date, remark: cleanRemark, tags, buyerTags, requestId: generationRequest.current, generationMode: formMode }),
+      const payload = JSON.stringify({ names, date, remark: cleanRemark, tags, buyerTags, requestId: generationRequest.current, generationMode: formMode });
+      const response = await withBackoff(async () => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 15000);
+        try {
+          return await apiJson<GenerationApiResult>("/api/generate", { method: "POST", body: payload, signal: controller.signal });
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      }, {
+        attempts: 2,
+        delays: [300],
+        // requestId makes this safe even if the first request committed but its response was lost.
+        shouldRetry: (error) => error instanceof ApiError && error.kind === "missing",
       });
+      if (!response.generations.length) throw new Error("The server returned no records. Refresh and try again.");
+
+      let applied = false;
+      if (response.receipt && canApplyGenerationReceipt(wsRef.current, revisionRef.current, response.receipt)) {
+        const data = applyGenerationReceipt(wsRef.current, response, revisionRef.current);
+        revisionRef.current = response.receipt.revision;
+        setRevision(response.receipt.revision);
+        commit(data, { syncInputs: true });
+        syncRenderedRecords(data);
+        applied = true;
+      }
+      // PostgreSQL, legacy snapshots, or a concurrent remote revision use the compatible fallback.
+      if (!applied) await refreshFromDb(true);
+
       const ordered = response.generations.slice().sort((a, b) => a.invoiceNumber - b.invoiceNumber);
       if (formMode === "batch") {
         // Only update the Generate tab's Batch results; never hijack History's view or auto-select rows.
@@ -1365,11 +1595,11 @@ export default function HomePage() {
       } else {
         finishSingle(ordered[ordered.length - 1]);
       }
-      await refreshFromDb(true);
       generationRequest.current = null;
     } catch (error) {
       notify(errorText(error, "Could not generate."), true);
     } finally {
+      pendingCount.current -= 1;
       setBusy(false);
     }
   }
@@ -1477,9 +1707,11 @@ export default function HomePage() {
             latest = withPendingRecords({ ...current, history: current.history.map((item) => {
               const saved = confirmed.get(item.id);
               if (!saved) return item;
-              // Server truth wins; rebuild prompts if it normalized the name differently.
+              // Server truth wins; rebuild prompts if it normalized the name or updated the date.
               const renamed = saved.name !== item.name ? renameRecord(item, saved.name) : null;
-              return { ...(renamed ?? item), ...saved };
+              const baseAfterName = renamed ?? item;
+              const redated = saved.date && saved.date !== baseAfterName.date ? updateRecordDate(baseAfterName, saved.date) : null;
+              return { ...(redated ?? baseAfterName), ...saved };
             }) });
             revisionRef.current = acknowledgedRevision;
             setRevision(acknowledgedRevision);
@@ -1494,8 +1726,7 @@ export default function HomePage() {
           }
         } catch {
           failed = true;
-          switchMode("offline");
-          notify("Connection lost. Your last confirmed data is shown; reconnect to continue.", true);
+          notify("Could not confirm the latest update. Your last confirmed data is shown; background sync will retry.", true);
         }
         if (!recordPendingRef.current.size) recordOverlayRef.current.clear();
         recordFlushQueuedRef.current = false;
@@ -1527,10 +1758,11 @@ export default function HomePage() {
       (patch.aiGenerated !== undefined && patch.aiGenerated !== (item.aiGenerated === true)) ||
       (patch.archived !== undefined && patch.archived !== (item.archived === true)) ||
       (patch.note !== undefined && patch.note !== (item.note ?? "")) ||
-      (patch.name !== undefined && normalizeName(patch.name) !== item.name)
+      (patch.name !== undefined && normalizeName(patch.name) !== item.name) ||
+      (patch.date !== undefined && patch.date.trim() !== item.date)
     ));
     if (!changed.length) {
-      if (bulk) notify("Selected records already have that status.");
+      if (bulk) notify(patch.date !== undefined ? "Selected records already have that date." : "Selected records already have that status.");
       return;
     }
     const changedIds = new Set(changed.map((item) => item.id));
@@ -1570,7 +1802,7 @@ export default function HomePage() {
     if (busy || !canMutate()) return;
     const targets = new Set(ids);
     const affected = wsRef.current.history.filter((item) => targets.has(item.id) && (item.archived === true) !== archived);
-    if (!affected.length) { notify(archived ? "Already archived." : "Already in History."); return; }
+    if (!affected.length) { notify(archived ? "Already archived." : "Already in Records."); return; }
     const changedIds = affected.map((item) => item.id);
     if (noteOpenRef.current !== null && targets.has(noteOpenRef.current)) {
       const noteId = noteOpenRef.current;
@@ -1678,30 +1910,60 @@ export default function HomePage() {
     noteTimerRef.current = window.setTimeout(() => saveNote(id, value), 700);
   }
 
-  function startEditName(item: Generation) {
+  function startEditRecord(item: Generation, focus: "name" | "date" = "name") {
     if (!canMutate()) return;
     setEditingName(item.name);
+    setEditingDate(item.date);
     setEditingId(item.id);
     window.setTimeout(() => {
-      const input = document.getElementById(`name-edit-${item.id}`) as HTMLInputElement | null;
+      const input = document.getElementById(`${focus}-edit-${item.id}`) as HTMLInputElement | null;
       input?.focus();
-      input?.select();
+      if (focus === "name") input?.select();
     }, 30);
   }
 
-  /** Rename a saved record; both prompts are rebuilt from its own date, invoice, remark and eye values. */
-  async function saveEditName(id: number) {
+  /** Update a saved record's name and/or prompt date; both prompts are rebuilt from its own fields. */
+  async function saveEditRecord(id: number) {
     const item = wsRef.current.history.find((entry) => entry.id === id);
     if (!item) { setEditingId(null); return; }
-    const cleaned = normalizeName(editingName);
-    if (!cleaned) { notify("Enter a buyer name.", true); return; }
-    if (cleaned === item.name) { setEditingId(null); return; }
+    const cleanedName = normalizeName(editingName);
+    const cleanedDate = editingDate.trim();
+    if (!cleanedName) { notify("Enter a buyer name.", true); return; }
+    if (!isValidDate(cleanedDate)) { notify("Pick a valid date.", true); return; }
+    const nameChanged = cleanedName !== item.name;
+    const dateChanged = cleanedDate !== item.date;
+    if (!nameChanged && !dateChanged) { setEditingId(null); return; }
     if (!canMutate()) return;
-    const before = item;
-    updateRecords([id], { name: cleaned }, false, "Name updated · prompts rebuilt");
-    // The optimistic rename is already on screen; just leave the editor.
+    const patch: RecordPatch = {
+      ...(nameChanged ? { name: cleanedName } : {}),
+      ...(dateChanged ? { date: cleanedDate } : {}),
+    };
+    const label = nameChanged && dateChanged
+      ? "Name & date updated · prompts rebuilt"
+      : dateChanged
+        ? "Date updated · prompts rebuilt"
+        : "Name updated · prompts rebuilt";
+    updateRecords([id], patch, false, label);
+    // The optimistic update is already on screen; just leave the editor.
     setEditingId(null);
-    if (before.name !== cleaned) setFlash(`name-edit-${id}`);
+    setFlash(`name-edit-${id}`);
+  }
+
+  function openBulkDateEditor() {
+    if (!selectedRecords.length || !canEdit || busy) return;
+    setBulkDateValue(selectedRecords[0]?.date || wsRef.current.settings.date);
+    setBulkDateTarget(selectedRecords.map(({ id }) => id));
+  }
+
+  function saveBulkDateEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!bulkDateTarget?.length || !canMutate()) return;
+    const cleaned = bulkDateValue.trim();
+    if (!isValidDate(cleaned)) { notify("Pick a valid date.", true); return; }
+    const count = bulkDateTarget.length;
+    updateRecords(bulkDateTarget, { date: cleaned }, true,
+      `Date updated on ${count} ${count === 1 ? "invoice" : "invoices"} · prompts rebuilt`);
+    setBulkDateTarget(null);
   }
 
   async function copyName(value: string, key: string) {
@@ -1809,7 +2071,7 @@ export default function HomePage() {
     const url = URL.createObjectURL(new Blob([selectedCsv(selectedRecords)], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `prompt-gen-selected-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `optigen-selected-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -2013,7 +2275,7 @@ export default function HomePage() {
     try {
       const text = await navigator.clipboard.readText();
       if (!text.trim()) return notify("Clipboard is empty.", true);
-      setImportText(text);
+      updateImportText(text);
     } catch {
       notify("Paste blocked. Press Ctrl+V in the box.", true);
       importRef.current?.focus();
@@ -2032,7 +2294,7 @@ export default function HomePage() {
         commit(applyLocalImport(wsRef.current, parsed.items, importMode));
         void confirmSaved();
       }
-      setImportText("");
+      updateImportText("");
       setTab("generate");
       notify(`Added ${count} ${count === 1 ? "set" : "sets"}`);
     } catch (error) {
@@ -2139,11 +2401,11 @@ export default function HomePage() {
         return notify(errorText(error, "Could not export."), true);
       }
     }
-    const payload = { app: "prompt-gen", exportedAt: new Date().toISOString(), ...data };
+    const payload = { app: "optigen", exportedAt: new Date().toISOString(), ...data };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `prompt-gen-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = `optigen-backup-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -2166,7 +2428,7 @@ export default function HomePage() {
     setBusy(true);
     try {
       if (modeRef.current === "db") {
-        await pendingPatch.current;
+        await Promise.all([pendingPatch.current, pendingDrafts.current]);
         await apiJson("/api/workspace", { method: "PUT", body: JSON.stringify(data) });
         data = await refreshFromDb(true);
       } else {
@@ -2179,10 +2441,10 @@ export default function HomePage() {
       setSelectedIds(new Set());
       setBatchSelectedIds(new Set());
       setHistoryView("all");
-      setHistoryBatchId(null);
+      setFocusedHistoryGroupId(null);
       setGeneratedBatchId(null);
       setQuickDone(null);
-      setTagDraft(data.drafts?.tags ?? EMPTY_TAG_DRAFT);
+      adoptDrafts(data.drafts);
       setTagFilter("");
       setTagTarget(null);
       setTab("generate");
@@ -2196,7 +2458,7 @@ export default function HomePage() {
 
   async function connectShared(key: string) {
     if (workspaceKey() !== key.trim()) {
-      setSelectedIds(new Set()); setBatchSelectedIds(new Set()); setHistoryView("all"); setHistoryBatchId(null); setGeneratedBatchId(null); setBatchResults([]); setQuickDone(null);
+      setSelectedIds(new Set()); setBatchSelectedIds(new Set()); setHistoryView("all"); setFocusedHistoryGroupId(null); setGeneratedBatchId(null); setBatchResults([]); setQuickDone(null);
       setTagTarget(null); setTagFilter(""); setTagDraft(EMPTY_TAG_DRAFT);
     }
     saveWorkspaceKey(key); switchMode("loading"); await connect();
@@ -2208,7 +2470,7 @@ export default function HomePage() {
       const response = await apiJson<{ skipped?: boolean }>("/api/workspace", { method: "PUT", body: JSON.stringify({ ...local, initial: true }) });
       if (response.skipped) notify("Shared data already exists. It was not overwritten.");
       else notify("This device’s data is now shared.");
-      await refreshFromDb(true);
+      adoptDrafts((await refreshFromDb(true)).drafts);
     } catch (error) { notify(errorText(error, "Could not import this device’s data."), true); }
   }
 
@@ -2626,15 +2888,25 @@ export default function HomePage() {
     <div className="app">
       <header className="topbar">
         <div className="topbar-left">
-          {/* Phones show the current view's name here; the tabs themselves live in the bottom bar. */}
-          <h1 className="view-title">{tab === "generate" ? "Generate" : tab === "queue" ? "Queue" : "History"}</h1>
+          <div className="app-brand">
+            <svg className="app-brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="7" fill="#2f5fff" />
+              <g stroke="#fff" strokeWidth="2.2" strokeLinecap="round">
+                <circle cx="10.5" cy="16.5" r="3.6" />
+                <circle cx="21.5" cy="15.5" r="3.6" />
+                <path d="M14.1 16.9 15.6 16.3M3 15.5l3.9-1.8M25.2 14.2l3.8-1.7" />
+              </g>
+            </svg>
+            <h1 className="app-brand-name">Optigen</h1>
+          </div>
+          <span className="view-title">{tab === "generate" ? "Add" : tab === "queue" ? "Eye Value" : "Records"}</span>
           <ViewTabs tab={tab} onChange={changeTab} queueCount={queue.length} historyCount={activeHistory.length} loading={mode === "loading"} placement="top" />
         </div>
 
         <div className="topbar-right">
           {tab === "history" && (
             <button type="button" className="btn primary quick-trigger" onClick={openQuick} disabled={mode === "loading"} aria-haspopup="dialog"
-              title="Generate a prompt without leaving History (G)" aria-label="Generate a prompt here">
+              title="Generate a prompt without leaving Records (G)" aria-label="Generate a prompt here">
               <Zap size={15} aria-hidden="true" /><span>New prompt</span>
             </button>
           )}
@@ -2654,8 +2926,6 @@ export default function HomePage() {
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={importBackup} />
         </div>
       </header>
-      <ViewTabs tab={tab} onChange={changeTab} queueCount={queue.length} historyCount={activeHistory.length} loading={mode === "loading"} placement="bottom" />
-
       <main className="main">
         {mode === "loading" ? (
           <div className="loading" role="status" aria-label="Loading">
@@ -2691,17 +2961,30 @@ export default function HomePage() {
                                   onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: shownResult.id }) : undefined} />
                               </span>
                               {editingId === shownResult.id ? (
-                                <NameEditor
+                                <RecordEditor
                                   id={shownResult.id}
-                                  value={editingName}
-                                  onChange={setEditingName}
-                                  onSave={() => void saveEditName(shownResult.id)}
+                                  name={editingName}
+                                  date={editingDate}
+                                  onNameChange={setEditingName}
+                                  onDateChange={setEditingDate}
+                                  onSave={() => void saveEditRecord(shownResult.id)}
                                   onCancel={() => setEditingId(null)}
                                   compact
                                 />
                               ) : (
                                 <>
                                   <span className="status-name">{shownResult.name}</span>
+                                  <button
+                                    type="button"
+                                    className="status-date-pill num"
+                                    onClick={() => startEditRecord(shownResult, "date")}
+                                    disabled={!canEdit || busy}
+                                    aria-label={`Edit prompt date ${formatDates(shownResult.date).invoice}`}
+                                    title="Edit prompt date and rebuild prompts"
+                                  >
+                                    <CalendarDays size={12} aria-hidden="true" />
+                                    <span>{formatDates(shownResult.date).invoice}</span>
+                                  </button>
                                   <button
                                     type="button"
                                     className={`status-name-copy ${flash === `name-result-${shownResult.id}` ? "is-copied" : ""}`}
@@ -2714,14 +2997,13 @@ export default function HomePage() {
                                   <button
                                     type="button"
                                     className="status-name-copy"
-                                    onClick={() => startEditName(shownResult)}
+                                    onClick={() => startEditRecord(shownResult, "name")}
                                     disabled={!canEdit || busy}
-                                    aria-label={`Edit name ${shownResult.name}`}
-                                    title="Edit name and rebuild prompts"
+                                    aria-label={`Edit name and date for ${shownResult.name}`}
+                                    title="Edit name and date (rebuilds prompts)"
                                   >
                                     <Pencil size={13} />
                                   </button>
-
                                 </>
                               )}
                             </>
@@ -2799,6 +3081,7 @@ export default function HomePage() {
                           onClear={clearSelection} onCopy={(kind) => void copySelected(kind)}
                           onStatus={handleBulkStatus} aiSelectedCount={aiSelectedCount} doneSelectedCount={doneSelectedCount} paidSelectedCount={paidSelectedCount}
                           onTags={openBulkTagEditor}
+                          onEditDate={openBulkDateEditor}
                           onArchive={() => archiveRecords(selectedRecords.map((item) => item.id), true)}
                           onExport={exportSelected} onDelete={() => void deleteSelected()} />
                         <ul className={`batch-list ${dragSelecting === "batch" ? "is-drag-selecting" : ""}`}
@@ -2817,33 +3100,62 @@ export default function HomePage() {
                                     onPointerDown={(event) => { checkboxClickRef.current = { id: item.id, scope: "batch", shift: event.shiftKey }; }}
                                     onChange={(event) => handleCheckboxChange(event, item.id, "batch")}
                                     aria-label={`Select invoice ${item.invoiceNumber}, ${item.name}`} /></label>
-                                  <button
-                                    type="button"
-                                    className="batch-open"
-                                    aria-expanded={open}
-                                    aria-controls={`batch-prompts-${item.id}`}
-                                    onClick={() => setExpanded(open ? null : item.id)}
-                                    title="Show or hide both prompts"
-                                  >
-                                    {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                                    <span className="batch-no num">{index + 1}</span>
-                                    <span className="batch-name">{item.name}</span>
-                                  </button>
-                                  <span className="invoice-tag-group batch-invoice-tags">
-                                    <span className="mono dim">#{item.invoiceNumber}</span>
-                                    <TagCapsules tags={item.tags ?? []} colors={tagColors} limit={2} editLabel={`Edit tags for invoice ${item.invoiceNumber}`}
-                                      onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: item.id }) : undefined} />
-                                  </span>
+                                  {editingId === item.id ? (
+                                    <div className="batch-editor-wrap">
+                                      <RecordEditor
+                                        id={item.id}
+                                        name={editingName}
+                                        date={editingDate}
+                                        onNameChange={setEditingName}
+                                        onDateChange={setEditingDate}
+                                        onSave={() => void saveEditRecord(item.id)}
+                                        onCancel={() => setEditingId(null)}
+                                        compact
+                                      />
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="batch-open"
+                                        aria-expanded={open}
+                                        aria-controls={`batch-prompts-${item.id}`}
+                                        onClick={() => setExpanded(open ? null : item.id)}
+                                        title="Show or hide both prompts"
+                                      >
+                                        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                        <span className="batch-no num">{index + 1}</span>
+                                        <span className="batch-name">{item.name}</span>
+                                      </button>
+                                      <span className="invoice-tag-group batch-invoice-tags">
+                                        <span className="mono dim">#{item.invoiceNumber}</span>
+                                        <TagCapsules tags={item.tags ?? []} colors={tagColors} limit={2} editLabel={`Edit tags for invoice ${item.invoiceNumber}`}
+                                          onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: item.id }) : undefined} />
+                                      </span>
 
-                                  <button
-                                    type="button"
-                                    className={`name-copy-btn batch-result-name-copy ${flash === `name-generated-${item.id}` ? "is-copied" : ""}`}
-                                    onClick={() => void copyName(item.name, `generated-${item.id}`)}
-                                    title={`Copy name ${item.name}`}
-                                    aria-label={`Copy name ${item.name}`}
-                                  >
-                                    {flash === `name-generated-${item.id}` ? <Check size={13} /> : <Copy size={13} />}
-                                  </button>
+                                      <span className="batch-row-tools batch-result-name-copy">
+                                        <button
+                                          type="button"
+                                          className={`name-copy-btn ${flash === `name-generated-${item.id}` ? "is-copied" : ""}`}
+                                          onClick={() => void copyName(item.name, `generated-${item.id}`)}
+                                          title={`Copy name ${item.name}`}
+                                          aria-label={`Copy name ${item.name}`}
+                                        >
+                                          {flash === `name-generated-${item.id}` ? <Check size={13} /> : <Copy size={13} />}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="name-copy-btn"
+                                          onClick={() => startEditRecord(item, "name")}
+                                          disabled={!canEdit || busy}
+                                          title="Edit name and date (rebuilds prompts)"
+                                          aria-label={`Edit name and date for ${item.name}`}
+                                        >
+                                          <Pencil size={12} />
+                                        </button>
+                                      </span>
+                                    </>
+                                  )}
                                   <WorkStatus item={item} onToggle={setWorkStatus} />
                                   <span className="batch-actions">
                                     <button
@@ -2899,7 +3211,7 @@ export default function HomePage() {
                         <ClipboardPaste size={15} /> Paste
                       </button>
                       {importText && (
-                        <button type="button" className="btn" onClick={() => setImportText("")}>
+                        <button type="button" className="btn" onClick={() => updateImportText("")}>
                           <X size={15} /> Clear
                         </button>
                       )}
@@ -2923,7 +3235,7 @@ export default function HomePage() {
                     ref={importRef}
                     className="bulk"
                     value={importText}
-                    onChange={(e) => { lastEdit.current = Date.now(); setImportText(e.target.value); }}
+                    onChange={(e) => { lastEdit.current = Date.now(); updateImportText(e.target.value); }}
                     spellCheck={false}
                     aria-label="Eye values to add"
                     placeholder={"R/E    -0.75    +0.25    115\nL/E    -1.00    +0.50    110\nP.D    62.5\n\nR/E    -1.25    -0.50    180\nL/E    -1.50    -0.25    170\nP.D    63"}
@@ -2934,13 +3246,14 @@ export default function HomePage() {
                       : parseState === "err"
                         ? `${parsed.errors[0]}${parsed.errors.length > 1 ? ` (+${parsed.errors.length - 1} more)` : ""}`
                         : `${parsed.items.length} ${parsed.items.length === 1 ? "set" : "sets"} ready`}
+                    {importText.length > MAX_SHARED_IMPORT_DRAFT ? " · Large paste is saved only on this device until added." : ""}
                   </p>
                 </section>
 
                 <section className="card">
                   <header className="card-head">
                     <span className="card-title">
-                      <Layers3 size={15} aria-hidden="true" /> Queued <span className="count">{queue.length}</span>
+                      <Layers3 size={15} aria-hidden="true" /> Eye Value <span className="count">{queue.length}</span>
                     </span>
                     {queue.length > 0 && (
                       <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void removeQueue()}>
@@ -2961,7 +3274,7 @@ export default function HomePage() {
                       </thead>
                       <tbody>
                         {queue.length === 0 ? (
-                          <tr><td colSpan={5} className="empty">Queue is empty.</td></tr>
+                          <tr><td colSpan={5} className="empty">No eye values queued yet.</td></tr>
                         ) : (
                           queue.slice(0, QUEUE_PAGE).map((item, index) => (
                             <tr key={item.id}>
@@ -2974,7 +3287,7 @@ export default function HomePage() {
                               <td className="mono">{item.prescription.pd}</td>
                               <td>
                                 <div className="row-actions">
-                                  <button type="button" className="icon-btn danger" disabled={busy || !canEdit} onClick={() => void removeQueue(item.id)} title="Remove" aria-label={`Remove queued set ${index + 1}`}>
+                                  <button type="button" className="icon-btn danger" disabled={busy || !canEdit} onClick={() => void removeQueue(item.id)} title="Remove" aria-label={`Remove eye value set ${index + 1}`}>
                                     <Trash2 size={14} />
                                   </button>
                                 </div>
@@ -3010,7 +3323,7 @@ export default function HomePage() {
                         }
                       }}
                       placeholder="Search name, note, #invoice, date…"
-                      aria-label="Search history"
+                      aria-label="Search records"
                       autoComplete="off"
                       spellCheck={false}
                       enterKeyHint="search"
@@ -3041,13 +3354,18 @@ export default function HomePage() {
                       <option value="">All tags</option><option value="untagged">Untagged</option>
                       {tagLabels.map((tag) => <option key={tagKey(tag)} value={`tag:${tagKey(tag)}`}>{tag}</option>)}
                     </select>}
-                    <span className="result-count" aria-live="polite">
-                      {filtersActive ? (
-                        <><span className="num">{filteredHistory.length}</span> of <span className="num">{historyView === "archive" ? history.length : activeHistory.length}</span></>
-                      ) : (
-                        <><span className="num">{searchResult.total}</span> {searchResult.total === 1 ? "record" : "records"}</>
-                      )}
+                    <span className="result-count" aria-live="polite" data-testid="history-result-count">
+                      <span className="num">{filteredHistory.length}</span>
+                      {filtersActive && <> of <span className="num">{historyForSearch.length}</span></>}
+                      {` ${filteredHistory.length === 1 && !filtersActive ? "record" : "records"}`}
+                      {historyView === "batch" && <>
+                        {" · "}<span className="num">{filteredGenerationGroupCount}</span>
+                        {filteredGenerationGroupCount !== generationGroups.length && <> of <span className="num">{generationGroups.length}</span></>}
+                        {` ${generationGroups.length === 1 ? "batch" : "batches"}`}
+                        {withinBatchOrder === "tags" && <> · <span className="num">{globalTagGroups.length}</span> {globalTagGroups.length === 1 ? "tag group" : "tag groups"}</>}
+                      </>}
                     </span>
+                    {filtersActive && <button type="button" className="mini" onClick={clearSearch}>Clear filters</button>}
                   </div>
                 </header>
 
@@ -3088,18 +3406,39 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <BatchActions scopeLabel={historyView === "batch" ? "Select all in batch" : historyView === "archive" ? "Select all archived" : "Select all matching"} scopeCount={scopeIds.length} scopeSelected={scopeSelected}
+                <BatchActions scopeLabel={historyView === "archive" ? "Select all matching archived" : "Select all matching"} scopeCount={scopeIds.length} scopeSelected={scopeSelected}
                   selectedCount={selectedRecords.length} saving={bulkSaving || tagSaving} canChange={canEdit && !busy} copied={flash?.startsWith("selected-") ? flash.slice(9) : null}
-                  view={historyView} onViewChange={changeHistoryView} batches={batches} archivedCount={archivedHistory.length} selectedBatchId={historyBatch?.id ?? null} onBatchChange={chooseBatch}
-                  canSaveBatch={historyView === "all"}
+                  view={historyView} onViewChange={changeHistoryView} batchCount={generationGroups.length} archivedCount={archivedHistory.length}
+                  withinBatchOrder={withinBatchOrder} onBatchOrderChange={(order) => {
+                    endSelectionDrag();
+                    selectionAnchorRef.current.history = null;
+                    setWithinBatchOrder(order);
+                    setHistoryShown(HISTORY_PAGE);
+                  }}
+                  canSaveBatch={historyView === "all" && selectedRecords.every((item) => !item.batchId)}
                   onScope={(checked) => setSelectedIds((current) => setScopeSelection(current, scopeIds, checked))}
                   onClear={clearSelection} onCopy={(kind) => void copySelected(kind)} onCreateBatch={() => void createBatchFromSelection()}
                   onStatus={handleBulkStatus} aiSelectedCount={aiSelectedCount} doneSelectedCount={doneSelectedCount} paidSelectedCount={paidSelectedCount}
                   onTags={openBulkTagEditor}
+                  onEditDate={openBulkDateEditor}
                   onArchive={() => archiveRecords(selectedRecords.map((item) => item.id), historyView !== "archive")}
                   onExport={exportSelected} onDelete={() => void deleteSelected()} />
-                <div className={`hist-list ${dragSelecting === "history" ? "is-drag-selecting" : ""}`}
-                  role="table" tabIndex={0} aria-label="Saved invoices" aria-rowcount={filteredHistory.length}
+                {historyView === "batch" && !filtersActive && (
+                  <RecordStackLanding
+                    records={activeHistory}
+                    stacks={generationGroups}
+                    tagGroups={tagStackSummaries}
+                    archivedCount={archivedHistory.length}
+                    colors={tagColors}
+                    onNewPrompt={openQuick}
+                    onSearch={() => searchRef.current?.focus()}
+                    onViewAll={() => changeHistoryView("all")}
+                    onOpenStack={chooseBatch}
+                    onOpenTag={(tag) => { setTagFilter(`tag:${tagKey(tag)}`); setHistoryShown(HISTORY_PAGE); }}
+                  />
+                )}
+                <div className={`hist-list ${historyView === "batch" ? "is-grouped" : ""} ${dragSelecting === "history" ? "is-drag-selecting" : ""}`}
+                  role="table" tabIndex={0} aria-label="Saved records" aria-colcount={8}
                   onKeyDown={(event) => handleSelectionKey(event, "history", visibleHistoryIds)}
                   onPointerDown={(event) => startSelectionDrag(event, "history", visibleHistoryIds)}
                   onPointerMove={moveSelectionDrag} onPointerUp={finishSelectionDrag}
@@ -3121,17 +3460,14 @@ export default function HomePage() {
                         <div className="hist-empty" role="row">
                           <div className="empty" role="cell">
                             {historyView === "archive" && archivedHistory.length === 0 ? (
-                              <div className="empty-search"><Archive size={20} aria-hidden="true" /><strong>Archive is empty</strong><span>Archive invoices to keep them without cluttering History. You can restore them here later.</span>
+                              <div className="empty-search"><Archive size={20} aria-hidden="true" /><strong>Archive is empty</strong><span>Archive records to keep them without cluttering Records. You can restore them here later.</span>
                                 <button type="button" className="btn" onClick={() => changeHistoryView("all")}>Show all records</button></div>
                             ) : history.length === 0 ? (
-                              <div className="empty-search"><Zap size={20} aria-hidden="true" /><strong>Nothing generated yet</strong><span>Generated invoices appear here with their prompts, status and notes.</span>
-                                <button type="button" className="btn" onClick={() => setTab("generate")}><Zap size={14} /> Go to Generate</button></div>
-                            ) : historyView === "all" && activeHistory.length === 0 ? (
+                              <div className="empty-search"><Zap size={20} aria-hidden="true" /><strong>Nothing generated yet</strong><span>Generated records appear here with their prompts, status and notes.</span>
+                                <button type="button" className="btn" onClick={() => setTab("generate")}><Zap size={14} /> Go to Add</button></div>
+                            ) : historyView !== "archive" && activeHistory.length === 0 ? (
                               <div className="empty-search"><Archive size={20} aria-hidden="true" /><strong>No active invoices</strong><span>Your invoices are safe in Archive.</span>
                                 <button type="button" className="btn" onClick={() => changeHistoryView("archive")}>View archive</button></div>
-                            ) : historyView === "batch" && !historyBatch ? (
-                              <div className="empty-search"><Users size={20} aria-hidden="true" /><strong>{batches.length ? "Choose another saved batch" : "No saved batches found"}</strong><span>{batches.length ? "This batch was removed or no longer has any records." : "Switch to All records, select older records and save them as a batch."}</span>
-                                <button type="button" className="btn" onClick={() => changeHistoryView("all")}>Show all records</button></div>
                             ) : (
                               <div className="empty-search">
                                 <Search size={20} aria-hidden="true" />
@@ -3145,25 +3481,35 @@ export default function HomePage() {
                           </div>
                         </div>
                       ) : (
-                        filteredHistory.slice(0, historyShown).map(({ item, name: nameRanges, remark: remarkRanges, note: noteRanges, invoice: invoiceRanges, dateHit }) => {
+                        historyDisplayRows.map((row, rowIndex) => {
+                          if (row.kind === "batch") return <HistoryGroupHeading key={row.key} group={row.group} selectedIds={selectedIds} disabled={busy}
+                            onSelect={(ids, checked) => setSelectedIds((current) => setScopeSelection(current, ids, checked))} />;
+                          if (row.kind === "global-tag") return <HistoryTagHeading key={row.key} group={row.group} selectedIds={selectedIds} disabled={busy} colors={tagColors}
+                            onSelect={(ids, checked) => setSelectedIds((current) => setScopeSelection(current, ids, checked))} />;
+                          if (row.kind === "tag-batch") return <HistoryTagBatchHeading key={row.key} group={row.group} tagGroupKey={row.tagKey} selectedIds={selectedIds} disabled={busy}
+                            onSelect={(ids, checked) => setSelectedIds((current) => setScopeSelection(current, ids, checked))} />;
+                          const { item, name: nameRanges, remark: remarkRanges, note: noteRanges, invoice: invoiceRanges, dateHit } = row.hit;
                           const selected = activeSelection.has(item.id);
                           const expanded = activityId === item.id || openNoteId === item.id;
+                          const activeTagKeys = row.kind === "record" ? row.activeTagKeys ?? [] : [];
+                          const rowTags = (item.tags ?? []).filter((tag) => !activeTagKeys.some((key) => key === tagKey(tag)));
                           const rowMenu: MenuItem[] = [
                             { icon: <ArrowUpRight size={15} />, label: "Open prompts", onSelect: () => openPrompts(item) },
                             { icon: <Copy size={15} />, label: "Copy buyer name", onSelect: () => void copyName(item.name, `history-${item.id}`) },
                             { kind: "rule" },
-                            { icon: <Pencil size={15} />, label: "Edit name…", hint: "rebuilds prompts", onSelect: () => startEditName(item), disabled: !canEdit || busy },
+                            { icon: <Pencil size={15} />, label: "Edit name…", hint: "rebuilds prompts", onSelect: () => startEditRecord(item, "name"), disabled: !canEdit || busy },
+                            { icon: <CalendarDays size={15} />, label: "Edit date…", hint: "rebuilds prompts", onSelect: () => startEditRecord(item, "date"), disabled: !canEdit || busy },
                             { icon: <Tag size={15} />, label: item.tags?.length ? "Edit tags…" : "Add tags…", onSelect: () => setTagTarget({ kind: "record", id: item.id }), disabled: !canEdit || busy },
                             { icon: <StickyNote size={15} />, label: item.note ? "Edit note" : "Add note", onSelect: () => toggleNote(item), active: openNoteId === item.id },
                             { icon: <Clock3 size={15} />, label: "Activity log", onSelect: () => setActivityId((id) => id === item.id ? null : item.id), active: activityId === item.id },
-                            ...(item.batchId && !item.archived ? [{ icon: <Users size={15} />, label: "Show its batch", onSelect: () => chooseBatch(item.batchId!) } satisfies MenuItem] : []),
+                            ...(!item.archived ? [{ icon: <Users size={15} />, label: "Show its batch", onSelect: () => chooseBatch(generationGroupId(item)) } satisfies MenuItem] : []),
                             { kind: "rule" },
-                            { icon: item.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />, label: item.archived ? "Restore to History" : "Archive invoice", onSelect: () => archiveRecords([item.id], !item.archived), disabled: busy || !canEdit || bulkSaving || tagSaving },
+                            { icon: item.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />, label: item.archived ? "Restore to Records" : "Archive record", onSelect: () => archiveRecords([item.id], !item.archived), disabled: busy || !canEdit || bulkSaving || tagSaving },
                             { icon: <Trash2 size={15} />, label: "Delete permanently…", onSelect: () => void removeHistory(item.id), danger: true, disabled: busy || !canEdit },
                           ];
                           return (
-                          <Fragment key={item.id}>
-                          <article className={`hist-row ${item.archived ? "is-archived" : item.done ? "is-complete" : ""} ${selected ? "is-selected" : ""} ${expanded ? "is-expanded" : ""}`} data-invoice={item.invoiceNumber} data-select-id={item.id} role="row" aria-selected={selected}>
+                          <Fragment key={row.key}>
+                          <article className={`hist-row ${historyView === "batch" ? "is-grouped" : ""} ${item.archived ? "is-archived" : item.done ? "is-complete" : ""} ${selected ? "is-selected" : ""} ${expanded ? "is-expanded" : ""}`} data-invoice={item.invoiceNumber} data-select-id={item.id} role="row" aria-selected={selected}>
                             <label className="hist-check bulk-row-label" role="cell"><input type="checkbox" className="bulk-checkbox" checked={selected}
                               disabled={busy} onPointerDown={(event) => { checkboxClickRef.current = { id: item.id, scope: "history", shift: event.shiftKey }; }}
                               onChange={(event) => handleCheckboxChange(event, item.id, "history")}
@@ -3176,11 +3522,13 @@ export default function HomePage() {
 
                             <div className="hist-buyer" role="cell">
                               {editingId === item.id ? (
-                                <NameEditor
+                                <RecordEditor
                                   id={item.id}
-                                  value={editingName}
-                                  onChange={setEditingName}
-                                  onSave={() => void saveEditName(item.id)}
+                                  name={editingName}
+                                  date={editingDate}
+                                  onNameChange={setEditingName}
+                                  onDateChange={setEditingDate}
+                                  onSave={() => void saveEditRecord(item.id)}
                                   onCancel={() => setEditingId(null)}
                                 />
                               ) : (
@@ -3189,7 +3537,7 @@ export default function HomePage() {
                                     <span className="hist-name-text"><Highlight text={item.name} ranges={nameRanges} /></span>
                                     <ArrowUpRight size={13} className="hist-name-arrow" aria-hidden="true" />
                                   </button>
-                                  <TagCapsules tags={item.tags ?? []} colors={tagColors} limit={3}
+                                  <TagCapsules tags={rowTags} colors={tagColors} limit={3}
                                     editLabel={`${item.tags?.length ? "Edit" : "Add"} tags for invoice ${item.invoiceNumber}`}
                                     onEdit={canEdit && !busy ? () => setTagTarget({ kind: "record", id: item.id }) : undefined} />
                                   <span className="hist-name-tools">
@@ -3205,10 +3553,10 @@ export default function HomePage() {
                                     <button
                                       type="button"
                                       className="name-copy-btn history-name-edit"
-                                      onClick={() => startEditName(item)}
+                                      onClick={() => startEditRecord(item, "name")}
                                       disabled={!canEdit || busy}
-                                      title="Edit name and rebuild prompts"
-                                      aria-label={`Edit name ${item.name}`}
+                                      title="Edit name and date (rebuilds prompts)"
+                                      aria-label={`Edit name and date for ${item.name}`}
                                     >
                                       <Pencil size={12} />
                                     </button>
@@ -3230,7 +3578,22 @@ export default function HomePage() {
                             </div>
 
                             <div className="hist-meta" role="presentation">
-                              <span className="hist-date num" role="cell" title="Invoice date">{dateHit ? <mark className="hl">{formatDates(item.date).invoice}</mark> : formatDates(item.date).invoice}</span>
+                              <span className="hist-date num" role="cell">
+                                {editingId === item.id ? (
+                                  <span>{isValidDate(editingDate) ? formatDates(editingDate).invoice : formatDates(item.date).invoice}</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="hist-date-btn"
+                                    onClick={() => startEditRecord(item, "date")}
+                                    disabled={!canEdit || busy}
+                                    title="Edit prompt date and rebuild prompts"
+                                    aria-label={`Edit prompt date ${formatDates(item.date).invoice} for invoice ${item.invoiceNumber}`}
+                                  >
+                                    {dateHit ? <mark className="hl">{formatDates(item.date).invoice}</mark> : formatDates(item.date).invoice}
+                                  </button>
+                                )}
+                              </span>
                               <span className="hist-remark" role="cell" title={item.remark}><Highlight text={item.remark} ranges={remarkRanges} /></span>
                             </div>
 
@@ -3299,19 +3662,38 @@ export default function HomePage() {
                         })
                       )}
                 </div>
-                {(filteredHistory.length > historyShown || historyForSearch.length > 0) && (
+                {historyForSearch.length > 0 && (
                   <div className="hist-foot">
-                    {filteredHistory.length > historyShown ? (
-                      <button type="button" className="btn" onClick={() => setHistoryShown((shownCount) => shownCount + HISTORY_PAGE)}>
-                        <ChevronDown size={14} /> Show more (<span className="num">{filteredHistory.length - historyShown}</span>)
+                    <span className="hist-foot-note" data-testid="history-page-count">
+                      {historyView === "batch" && withinBatchOrder === "tags" ? <>
+                        Showing <span className="num">{visibleHistoryIds.length}</span>
+                        {visibleHistoryIds.length < filteredHistory.length && <> of <span className="num">{filteredHistory.length}</span></>}
+                        {" unique "}{filtersActive ? "matching " : ""}{filteredHistory.length === 1 ? "record" : "records"}
+                        {" across "}<span className="num">{displayedGroupCount}</span>
+                        {displayedGroupCount < filteredGenerationGroupCount && <> of <span className="num">{filteredGenerationGroupCount}</span></>}
+                        {" "}{filteredGenerationGroupCount === 1 ? "batch" : "batches"}{" and "}
+                        <span className="num">{visibleGlobalTagGroups.length}</span>
+                        {visibleGlobalTagGroups.length < globalTagGroups.length && <> of <span className="num">{globalTagGroups.length}</span></>}
+                        {" "}{globalTagGroups.length === 1 ? "tag group" : "tag groups"}
+                        {visibleRecordRowCount > visibleHistoryIds.length && <> · <span className="num">{visibleRecordRowCount}</span> tag placements</>}
+                      </> : <>
+                        Showing {visibleHistoryIds.length === filteredHistory.length ? "all " : ""}<span className="num">{visibleHistoryIds.length}</span>
+                        {visibleHistoryIds.length < filteredHistory.length && <> of <span className="num">{filteredHistory.length}</span></>}
+                        {filtersActive ? " matching" : historyView === "archive" ? " archived" : ""} {filteredHistory.length === 1 ? "record" : "records"}
+                        {historyView === "batch" && <> in <span className="num">{displayedGroupCount}</span>
+                          {displayedGroupCount < filteredGenerationGroupCount && <> of <span className="num">{filteredGenerationGroupCount}</span></>}
+                          {` ${filteredGenerationGroupCount === 1 ? "batch" : "batches"}`}</>}
+                      </>}
+                    </span>
+                    {totalRecordRowCount > visibleRecordRowCount && (
+                      <button type="button" className="btn" onClick={() => setHistoryShown((shown) => shown + HISTORY_PAGE)}>
+                        <ChevronDown size={14} /> Show more (<span className="num">{totalRecordRowCount - visibleRecordRowCount}</span> {historyView === "batch" && withinBatchOrder === "tags" ? "tag placements" : "records"} remaining)
                       </button>
-                    ) : (
-                      <span className="hist-foot-note">Showing all <span className="num">{filteredHistory.length}</span> {historyView === "archive" ? "archived" : filteredHistory.length === 1 ? "record" : "records"}</span>
                     )}
                     {historyView !== "batch" && (historyView === "archive" ? archivedHistory.length : activeHistory.length) > 0 && (
                       <button type="button" className="hist-clear-all" disabled={busy || !canEdit} onClick={() => void removeHistory()}
                         title={historyView === "archive" ? "Permanently delete every archived invoice" : "Permanently delete active invoices; archived ones are kept"}>
-                        <Trash2 size={13} /> {historyView === "archive" ? "Empty archive…" : "Delete active history…"}
+                        <Trash2 size={13} /> {historyView === "archive" ? "Empty archive…" : "Delete active records…"}
                       </button>
                     )}
                   </div>
@@ -3321,12 +3703,13 @@ export default function HomePage() {
           </>
         )}
       </main>
+      <ViewTabs tab={tab} onChange={changeTab} queueCount={queue.length} historyCount={activeHistory.length} loading={mode === "loading"} placement="bottom" />
 
       {shortcutsOpen && <ShortcutGuide onClose={() => setShortcutsOpen(false)} />}
       {installOpen && <InstallDialog onClose={() => setInstallOpen(false)} />}
       <InstallBanner onOpen={() => setInstallOpen(true)} />
       {quickOpen && tab === "history" && (
-        <QuickDialog title={<><Zap size={16} aria-hidden="true" /> Generate</>} onClose={closeQuick}>
+        <QuickDialog title={<><Zap size={16} aria-hidden="true" /> Add</>} onClose={closeQuick}>
           {quickResult && (
             <div className="quick-result" role="status">
               <span className="quick-result-name">
@@ -3355,6 +3738,37 @@ export default function HomePage() {
             </div>
           )}
           {generateForm}
+        </QuickDialog>
+      )}
+      {bulkDateTarget && (
+        <QuickDialog title={<><CalendarDays size={16} aria-hidden="true" /> Edit prompt date</>} onClose={() => setBulkDateTarget(null)}>
+          <form className="bulk-date-form" onSubmit={saveBulkDateEdit}>
+            <p className="hint">
+              Update the prompt date on <strong className="num">{bulkDateTarget.length}</strong> selected{" "}
+              {bulkDateTarget.length === 1 ? "invoice" : "invoices"}. Rebuilds both Prompt 1 and Prompt 2.
+            </p>
+            <div className="field">
+              <label className="lbl" htmlFor="bulk-date-input">
+                <CalendarDays size={14} aria-hidden="true" /> New prompt date
+                <span className="meta num">{formatDates(bulkDateValue).invoice}</span>
+              </label>
+              <div className="inp">
+                <input
+                  id="bulk-date-input"
+                  type="date"
+                  value={bulkDateValue}
+                  aria-label="New prompt date"
+                  onChange={(event) => setBulkDateValue(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="bulk-date-actions">
+              <button type="button" className="btn" onClick={() => setBulkDateTarget(null)}>Cancel</button>
+              <button type="submit" className="btn primary" disabled={!isValidDate(bulkDateValue) || busy}>
+                <Check size={15} /> Update date
+              </button>
+            </div>
+          </form>
         </QuickDialog>
       )}
       {tagTarget && <TagEditor

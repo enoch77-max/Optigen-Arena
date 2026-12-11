@@ -41,7 +41,7 @@ const buttonMode = (page, mode) => page.locator('.bulk-mode').getByRole('button'
     await a.locator('.pill', { hasText: 'Shared' }).waitFor();
     assert.equal(await a.locator('#invoice').inputValue(), '3785');
 
-    // Load real eye-value blocks through the Queue screen, exactly as the user does.
+    // Load real eye-value blocks through the Eye Value screen, exactly as the user does.
     const sets = Array.from({ length: 22 }, (_, i) => {
       const sph = (-0.25 * (i + 1)).toFixed(2), left = (-0.25 * (i + 2)).toFixed(2);
       return `R/E ${sph} +0.25 ${10 + i}\nL/E ${left} +0.50 ${20 + i}\nP.D ${60 + i % 5}`;
@@ -87,7 +87,7 @@ const buttonMode = (page, mode) => page.locator('.bulk-mode').getByRole('button'
     await chooser.selectOption(firstBatchId);
     assert.deepEqual(await historyNames(a), firstNames, 'choosing previous batch restores the correct order');
     assert.match(await a.locator('.bulk-count').textContent(), /9 selected/);
-    const search = a.getByRole('searchbox', { name: 'Search history' });
+    const search = a.getByRole('searchbox', { name: 'Search records' });
     await search.fill('HIMA');
     await until(async () => (await historyNames(a)).length === 1, 'search within chosen batch');
     assert.deepEqual(await historyNames(a), ['HIMA DAS']);

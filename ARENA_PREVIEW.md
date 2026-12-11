@@ -1,8 +1,7 @@
 # Arena AI preview deployment
 
-This project is a complete clone of <https://github.com/enoch77-max/prompt-gen>
-(`Prompt Gen` — single and batch optical prompt generation with optional shared
-database storage). Every repository file and folder is present. The Next.js/Cloudflare D1
+Optigen builds on <https://github.com/enoch77-max/prompt-gen> for single and batch
+optical prompt generation with optional shared database storage. The Next.js/Cloudflare D1
 production paths remain compatible; invoice JSON and the existing status endpoint now
 also persist archive state. Vite-only code stays in the preview entry and `src/preview/`
 (no Vite-only imports or overrides in `src/app/`, `src/components/` or `src/lib/`).
@@ -30,9 +29,9 @@ small additive files bridge the two worlds:
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | Vite entry that reproduces `src/app/layout.tsx`: `lang="en"`, title *Prompt Gen*, description, font preloads, `#root`. No env shim — see Storage mode. |
+| `index.html` | Vite entry that reproduces `src/app/layout.tsx`: `lang="en"`, title *Optigen*, description, font preloads, `#root`. No env shim — see Storage mode. |
 | `vite.config.ts` | Stock Vite + React + Tailwind + singlefile config (untouched). |
-| `src/main.tsx` | Mounts `src/app/page.tsx` (the repository page component) and imports `src/app/globals.css`. No env or storage overrides. |
+| `src/main.tsx` and `src/App.tsx` | Mount `src/app/page.tsx` and import `src/app/globals.css`. No env or storage overrides. |
 | `src/preview/fonts.css` | The two Latin variable fonts (Inter, Roboto Mono) inlined as data URIs, so the single-file preview renders with the real typefaces. Loaded after `globals.css`, so these faces win. |
 | `index.html` + `src/main.tsx` (PWA) | Also carry the web-app metadata and call the **shared** `src/lib/pwa.ts` registrar, so the preview is installable too. The service worker, manifest and icons themselves live in `public/`, which both the Vite and Next builds ship. |
 
@@ -64,6 +63,22 @@ reference, alongside `LICENSE.txt` (SIL OFL 1.1 for both families):
 Next.js serves them at `/fonts/*` in production; the Vite build also copies
 them to `dist/fonts/` when `dist/` is served as a directory.
 
+## Fast row-level sync and resilient connections
+
+Production D1 requests no longer run table-creation checks (migrations own the schema; development
+can still opt into auto-creation). `POST /api/generate` reads the header and only the queue rows it
+consumes, writes only new history rows plus consumed-row deletions and the header, and returns a
+revision receipt. The browser applies that receipt directly; legacy/PostgreSQL storage retains the
+full-snapshot fallback, and repeated request IDs remain idempotent. Run migration
+`0004_generation_requests.sql` to index those request-ID lookups (the code remains correct without it).
+
+Typed drafts use a separate debounced write chain, so Generate never waits for them. Small drafts
+are patched through the D1 header (with at most one small import chunk) and do not trigger a full
+workspace download. Import pastes over 4,000 characters remain in a workspace-scoped browser cache
+until submitted to `/api/queue`. Initial connect retries with backoff, polling requires four
+consecutive transport failures before showing Offline, and background/online-event reconnection is
+automatic.
+
 ## Commands
 
 ```bash
@@ -88,7 +103,7 @@ STATIC_EXPORT=1 npx next build   # the repository's static export -> out/ (Cloud
   untouched. The Vite preview emulator remains isolated to `src/preview/`.
 * Runtime smoke test of the built preview bundle (jsdom): the page mounts with
   no errors, shows **Shared / d1** at revision 1, `GET /api/workspace` returns
-  5 buyers + 5 queued eye-value sets, all 5 names render in History, and a
+  5 buyers + 5 queued eye-value sets, all 5 names render in Records, and a
   `POST /api/generate` consumes one queued set, creates invoice #3785, bumps
   the revision to 2 and persists.
 * `node scripts/setup-d1.mjs --check` passes, and the seed + `/api/eyes` were exercised through the
@@ -111,13 +126,13 @@ STATIC_EXPORT=1 npx next build   # the repository's static export -> out/ (Cloud
 
 The original redesign introduced these interactions:
 
-* **Header** — brand name/logo removed. Desktop: a segmented *Generate / Queue / History* bar
+* **Header** — brand name/logo removed. Desktop: a segmented *Generate / Eye Value / Records* bar
   (always labelled, with counts), a colour-coded connection pill (Local only / Shared / Offline → opens
   the sharing panel), Refresh, and one labelled **⋯ More** menu (Share across devices, Refresh, Download
   backup, Restore from backup). Phones: the current view's name on the left, the same pill/refresh/menu on
   the right, and a fixed **bottom tab bar** with icons, labels and count badges
   (`src/components/view-tabs.tsx`, `view-tabs.css`).
-* **History rows** — the 7-column table became a responsive grid list (`src/app/history-list.css`):
+* **Records rows** — the 7-column table became a responsive grid list (`src/app/history-list.css`):
   wide screens keep aligned columns (Invoice + Added · Buyer with tags/note · Invoice date · Remark ·
   Work/Payment · Copy prompt · ⋯); tablets tuck date/remark under the buyer; phones get one card per record
   with the actions on their own line — no horizontal scrolling at any width. Buyer name opens the prompts;
@@ -126,23 +141,25 @@ The original redesign introduced these interactions:
   per-row **⋯** menu, which is a bottom sheet on phones (`src/components/action-menu.tsx`, `action-menu.css`).
   "Clear all" moved out of the filter bar. All records and Archive now have separate,
   explicitly confirmed deletion actions.
-* Queue tab no longer auto-focuses the paste box on touch devices (it popped the keyboard).
+* Eye Value tab no longer auto-focuses the paste box on touch devices (it popped the keyboard).
 
 ## Generate window + editable eye values
 
-* **Generate from History** — a **New prompt** button in the sticky top bar (a ⚡ icon on phones, `G` on a
+* **Generator from Records** — a **New prompt** button in the sticky top bar (a ⚡ icon on phones, `G` on a
   keyboard) opens the same Generate form in a compact window (`src/components/quick-dialog.tsx`) without
   leaving the list. It opens from the top so the name field stays above a phone keyboard. After generating,
   a result strip shows the invoice with Prompt 1 / Prompt 2 copy buttons and Undo, and the name field is ready
-  for the next buyer. A batch closes the window and leaves History in All records with
-  nothing selected; saved batches can be viewed separately without auto-selecting rows.
+  for the next buyer. A batch closes the window without selecting records or changing the
+  Records view. Record stack now opens on the Record Stack landing page and stacks every
+  generation, including singles, with an optional
+  **Group globally by tag** arrangement across all generations, nested generation dividers, and explicit unique-record/tag-placement counts. The Record Stack landing page (hero fan, live summary tiles, tag-stack shortcuts and stack grid) heads that view. Sections are named **Generator**, **Eye Value** and **Records**.
 * **Edit eye values** — the read-only "Next eye values" table became a switch, off by default (values hidden).
   On: R/E, L/E and P.D are laid out as written and only the seven values can be typed
   (`src/components/eye-editor.tsx`), with a ± key on touch devices because phone number pads have no minus.
   The prompt cards switch to a live preview that follows the typing. Edits autosave to the queue
   (`POST /api/eyes` in shared mode, straight to browser storage otherwise) and Generate always uses exactly
   what is on screen; an invalid value blocks generation and names the field. Batch mode lists one editor per name.
-* The form exists once in `src/app/page.tsx` (`generateForm`) and is rendered either in the Generate tab or in
+* The form exists once in `src/app/page.tsx` (`generateForm`) and is rendered either in the Generator tab or in
   the window, so both always behave the same.
 * Restored the `.count` chip style ("5 left") that the header redesign had dropped.
 
@@ -150,7 +167,7 @@ The original redesign introduced these interactions:
 
 An untagged buyer exposes a tag icon next to their name on desktop and mobile. Checking
 invoices reveals a tag icon in the selection toolbar, which adds or removes labels for only those records,
-including archived invoices. History has **All records / Batches / Archive** views (the Archive
+including archived invoices. Records has **All records / Record stack / Archive** views (the Archive
 tab and the toolbar archive button are red, with the archived count in the tab); the Archive view
 is also reachable from the top-bar **More** menu and from the **View archive** action in the
 post-archive toast, so it can be found from any tab. View switches never select invoices. Each row's menu can archive, restore or permanently delete
@@ -189,7 +206,7 @@ keyboard navigation. The mixed status state uses a dashed outline and the first 
 During a save, a reserved spinner slot prevents reflow and controls stay usable. Saves queue in
 order and apply to the optimistic state. The arena preview store implements `patchRecords` the
 same way D1 does, avoiding a full workspace download for each status change. On narrow phones,
-Copy names is kept in More with batch, export and deletion actions. History reserves scroll room
+Copy names is kept in More with batch, export and deletion actions. Records reserves scroll room
 for the selection bar, and save notifications appear above it.
 
 Measured with 600 ms of simulated API latency in Chromium (desktop and 390 px): row and toolbar
@@ -198,7 +215,7 @@ its own `POST /api/status`, with no workspace reload or loading screen.
 
 ## Desktop multi-selection and shortcut reference
 
-History and generated Batch results use the same displayed-row range selection: mouse left-click
+Records and generated Batch results use the same displayed-row range selection: mouse left-click
 and drag on a row's noninteractive area selects the inclusive range; Ctrl/Cmd-drag adds a range;
 Ctrl/Cmd-click toggles one row; Shift-click checkboxes (including repeated Shift-clicks) selects
 all intervening displayed rows without pulling in filtered-out records. Lists also support

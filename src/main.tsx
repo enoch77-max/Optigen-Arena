@@ -3,8 +3,7 @@
  *
  * The repository is a Next.js app: `src/app/layout.tsx` owns <html>/<body>, the
  * metadata and the font preloads, and `src/app/page.tsx` is the "use client"
- * page. This preview build keeps every repository file untouched and reproduces
- * the root layout here instead:
+ * page. This preview build reproduces the root layout here instead:
  *
  *   - globals.css (and every component stylesheet) is imported exactly like the
  *     layout / components import them.
@@ -21,7 +20,7 @@
 import { createRoot } from "react-dom/client";
 import "./app/globals.css";
 import "./preview/fonts.css";
-import HomePage from "./app/page";
+import App from "./App";
 import { installDemoD1 } from "./preview/demo-api";
 import { registerServiceWorker } from "./lib/pwa";
 
@@ -35,7 +34,7 @@ const container = document.getElementById("root");
 if (container) {
   // No StrictMode: the production Next.js build never double-invokes effects,
   // and the page's connect() effect is written for that behaviour.
-  createRoot(container).render(<HomePage />);
+  createRoot(container).render(<App />);
 }
 
 registerServiceWorker();

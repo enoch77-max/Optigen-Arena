@@ -1,7 +1,7 @@
 {
-  "name": "Prompt Gen — Optical Prompt Generator",
-  "short_name": "Prompt Gen",
-  "description": "Single and batch optical prompt generation with shared database storage across devices.",
+  "name": "Optigen",
+  "short_name": "Optigen",
+  "description": "Generate optical prompts and keep your workspace in sync with Optigen.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

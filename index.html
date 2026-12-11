@@ -1,17 +1,17 @@
 <!doctype html>
 <!-- Mirrors the repository's Next.js root layout (src/app/layout.tsx):
-     lang="en", title "Prompt Gen", description "Minimal optical prompt generator",
+     lang="en", title "Optigen", app description,
      web-app metadata and font preloads. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Minimal optical prompt generator" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Generate optical prompts and keep your workspace in sync with Optigen." />
     <meta name="theme-color" content="#f4f6fb" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Prompt Gen" />
+    <meta name="apple-mobile-web-app-title" content="Optigen" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png" />
@@ -22,13 +22,9 @@
     />
     <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
     <link rel="preload" href="/fonts/roboto-mono-latin.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-    <title>Prompt Gen</title>
-    <!-- No env shim here on purpose: src/app/page.tsx is stock Next.js code and reads
-         process.env.NEXT_PUBLIC_STORAGE_MODE, which only Next.js injects at build time.
-         The Vite preview therefore runs the production code path; with no /api server it
-         falls back to the app's own offline state (local data stays readable).
-         The service worker (public/sw.js) is registered by src/lib/pwa.ts and caches only
-         static shell assets — /api responses are always fetched live. -->
+    <title>Optigen</title>
+    <!-- The Vite preview uses the shared workspace path with an in-browser D1 adapter.
+         The service worker caches only static shell assets; /api responses stay live. -->
   </head>
   <body>
     <div id="root"></div>

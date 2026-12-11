@@ -70,7 +70,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body {
   background:
     radial-gradient(1100px 460px at 82% -8%, #e8eeff 0%, rgba(232, 238, 255, 0) 60%),
@@ -95,13 +95,15 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 /* Numbers, counts and invoice figures always use the monospaced face. */
 .num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
 
-.app { min-height: 100vh; display: flex; flex-direction: column; }
+/* Stable shell: header / scrollable main / bottom bar never move (fixed bars jump on phones). */
+.app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
 
 /* ---------- Top bar ---------- */
 .topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
+  top: auto;
   z-index: 20;
+  flex: 0 0 auto;
   height: 56px;
   padding: 0 18px;
   display: flex;
@@ -112,10 +114,13 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   backdrop-filter: saturate(160%) blur(10px);
   border-bottom: 1px solid var(--border);
 }
-.topbar-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.topbar-left { display: flex; align-items: center; gap: 18px; min-width: 0; }
 .topbar-right { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
-/* The current view's name: hidden on desktop (the tabs say it), shown on phones where the tabs sit at the bottom. */
-.view-title { display: none; margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.app-brand { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.app-brand-mark { display: block; width: 32px; height: 32px; flex: 0 0 32px; }
+.app-brand-name { margin: 0; color: var(--ink); font-size: 17px; font-weight: 750; letter-spacing: -0.035em; line-height: 1; }
+/* The tabs name the current view on desktop and on narrow phones. */
+.view-title { display: none; color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
 
 /* Connection status: one clear pill, colour-coded, that opens the sharing panel. */
 .conn-pill {
@@ -231,7 +236,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .mini.done { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); font-weight: 650; }
 
 /* ---------- Layout ---------- */
-.main { width: 100%; max-width: 1340px; margin: 0 auto; padding: 16px 18px 28px; }
+.main { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; width: 100%; max-width: 1340px; margin: 0 auto; padding: 16px 18px 28px; }
 .loading { display: flex; justify-content: center; padding: 90px 0; color: var(--faint); }
 .banner {
   margin-bottom: 14px;
@@ -858,6 +863,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 @media (max-width: 359px) {
   .conn-pill .conn-text { display: none; }
   .conn-pill { padding: 0 9px; }
+  .conn-pill svg { display: none; }
+  .app-brand { gap: 6px; }
+  .app-brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
+  .app-brand-name { font-size: 16px; }
+  .topbar-right { gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation-duration: 2.4s; }
@@ -868,15 +878,23 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   .out-cards { grid-template-columns: minmax(0, 1fr); }
   .batch-prompts { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 1050px) {
+  .topbar-right .quick-trigger, .topbar-right .install-trigger:not(.compact) { width: 34px; padding: 0; justify-content: center; }
+  .topbar-right .quick-trigger span, .topbar-right .install-trigger:not(.compact) span { display: none; }
+}
 @media (max-width: 799px) {
   .gen { grid-template-columns: minmax(0, 1fr); }
   /* Phones: view name on the left, tabs move to the fixed bottom bar; leave room for it. */
   /* No backdrop-filter here: it would make the bar a containing block for the fixed
      More-sheet menu, which must sit against the viewport instead. */
   .topbar { height: 52px; padding: 0 12px; background: var(--surface); backdrop-filter: none; }
-  .view-title { display: block; }
-  .main { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .topbar-left { gap: 12px; }
+  .view-title { display: block; padding-left: 12px; border-left: 1px solid var(--border); }
+  .main { padding-bottom: 18px; }
   .toast { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 480px) {
+  .view-title { display: none; }
 }
 @media (max-width: 799px) {
   /* Keep save/status feedback above the compact selection tray. */
@@ -892,11 +910,14 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 @media (max-width: 639px) {
   .topbar { padding: 0 10px; gap: 6px; }
   .conn-pill { padding: 0 10px 0 9px; gap: 5px; }
-  .main { padding: 12px 11px calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .main { padding: 12px 11px 16px; }
   .controls { padding: 13px; }
   .search { max-width: none; }
   .names-input { min-height: 118px; }
   .prompt-text { max-height: 300px; }
+}
+@media (max-width: 400px) {
+  .topbar-right:has(.quick-trigger):has(.install-trigger) .conn-text { display: none; }
 }
 
 /* ---------- History search ---------- */
@@ -1151,9 +1172,9 @@ mark.hl {
 .refresh-btn.is-spinning svg { animation: spin 0.8s linear infinite; color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .refresh-btn.is-spinning svg { animation-duration: 2s; } }
 
-/* ---------- Inline name editing (rebuilds both prompts) ---------- */
-.name-editor { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
-.name-editor-input { height: 30px; min-width: 0; flex: 1; padding: 0 4px 0 8px; }
+/* ---------- Inline name + prompt date editing (rebuilds both prompts) ---------- */
+.name-editor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; }
+.name-editor-input { height: 30px; min-width: 0; flex: 1 1 160px; padding: 0 4px 0 8px; }
 .name-editor-input input {
   width: 100%;
   min-width: 110px;
@@ -1162,15 +1183,36 @@ mark.hl {
   text-transform: uppercase;
   letter-spacing: 0.02em;
 }
+.name-editor-date { height: 30px; flex: 0 0 auto; width: auto; padding: 0 6px; }
+.name-editor-date input {
+  width: auto;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.name-editor-actions { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .name-editor .in-btn { width: 27px; height: 27px; }
 .name-editor-save { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-line); }
 .name-editor-save:hover:not(:disabled) { background: #dcf3e7; color: var(--ok); }
-.name-editor.compact .name-editor-input { width: 190px; flex: 0 1 auto; }
-.name-editor.compact .name-editor-input input { min-width: 130px; }
+.name-editor.compact .name-editor-input { width: 185px; flex: 0 1 185px; }
+.name-editor.compact .name-editor-input input { min-width: 115px; }
+.status-date-pill {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px;
+  border: 1px solid rgba(6, 118, 71, 0.22); border-radius: 6px; background: rgba(255, 255, 255, 0.72);
+  color: var(--ok); font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: 0 0 auto;
+  transition: background 0.14s, border-color 0.14s;
+}
+.status-date-pill:hover:not(:disabled) { background: #ffffff; border-color: var(--ok); }
+.batch-row-tools { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.batch-editor-wrap { flex: 1 1 240px; min-width: 0; }
+.bulk-date-form { display: flex; flex-direction: column; gap: 12px; }
+.bulk-date-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 2px; }
 .history-name-edit { color: var(--faint); }
 .history-name-edit:hover:not(:disabled) { color: var(--accent-ink); background: var(--accent-soft); }
 .history-name-edit.is-copied, .status-name-copy.is-copied { color: var(--ok); }
 @media (max-width: 639px) {
+  .name-editor-input { flex: 1 1 140px; }
   .name-editor-input input { min-width: 90px; }
-  .name-editor.compact .name-editor-input { width: 140px; }
+  .name-editor.compact .name-editor-input { width: 145px; flex: 1 1 140px; }
 }

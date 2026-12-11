@@ -17,9 +17,9 @@ type Props = {
 };
 
 const VIEWS: Array<{ key: ViewTab; label: string; title: string }> = [
-  { key: "generate", label: "Generate", title: "Generate prompts" },
-  { key: "queue", label: "Queue", title: "Eye values waiting to be used" },
-  { key: "history", label: "History", title: "Saved invoices · search with Ctrl+K" },
+  { key: "history", label: "Records", title: "Saved records · search with Ctrl+K" },
+  { key: "generate", label: "Add", title: "Add a record — generate optical prompts" },
+  { key: "queue", label: "Eye Value", title: "Eye values waiting to be used" },
 ];
 
 export function ViewTabs({ tab, onChange, queueCount, historyCount, loading, placement }: Props) {

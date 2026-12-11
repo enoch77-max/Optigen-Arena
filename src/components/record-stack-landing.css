@@ -1,0 +1,343 @@
+/* ---------- Record Stack landing page ----------
+   A compact overview for the Record stack view: hero with a literal stack of the
+   newest records, then summary tiles, tag-stack shortcuts and the stack grid.
+   Reuses the app's light surface / Inter + Roboto Mono / blue-accent system. */
+
+.stack-landing {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+/* Hero -------------------------------------------------------------- */
+.stack-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(260px, 0.92fr);
+  align-items: center;
+  gap: 26px;
+  overflow: hidden;
+  padding: 30px 32px 32px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background:
+    radial-gradient(760px 300px at 88% -28%, #dfe8ff 0%, rgba(223, 232, 255, 0) 62%),
+    radial-gradient(520px 260px at 4% 118%, #eef2ff 0%, rgba(238, 242, 255, 0) 64%),
+    var(--surface);
+  box-shadow: var(--shadow-md);
+}
+.stack-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(47, 95, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(47, 95, 255, 0.055) 1px, transparent 1px);
+  background-size: 34px 34px;
+  mask-image: radial-gradient(circle at 78% 22%, #000 0%, transparent 72%);
+}
+
+.stack-hero-copy { position: relative; z-index: 1; min-width: 0; }
+.stack-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 11px;
+  color: var(--accent-strong);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.stack-eyebrow-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: linear-gradient(145deg, #4d76ff, #1f47d6);
+  transform: rotate(45deg);
+}
+.stack-hero h2 {
+  max-width: 15ch;
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(27px, 3.3vw, 41px);
+  font-weight: 750;
+  line-height: 1.03;
+  letter-spacing: -0.042em;
+  text-wrap: balance;
+}
+.stack-lead {
+  max-width: 52ch;
+  margin: 13px 0 19px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.58;
+}
+.stack-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.stack-actions .btn { height: 36px; }
+
+/* Hero visual: a literal stack of the newest records -------------------- */
+.stack-hero-visual {
+  position: relative;
+  z-index: 1;
+  min-height: 268px;
+}
+.stack-hero-base {
+  position: absolute;
+  left: 12%;
+  right: 6%;
+  top: 20%;
+  bottom: 8%;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: linear-gradient(155deg, #f4f7ff, #e9eeff);
+  transform: rotate(-3.4deg);
+}
+.stack-card {
+  position: absolute;
+  width: min(258px, 74%);
+  padding: 13px 15px 12px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px -12px rgba(22, 41, 88, 0.28), 0 2px 6px rgba(16, 24, 40, 0.06);
+  top: calc(26px + var(--i) * 32px);
+  left: calc(6% + var(--i) * 26px);
+  transform: rotate(calc(-3deg + var(--i) * 1.7deg));
+  animation: stack-settle 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i) * 75ms);
+}
+.stack-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.stack-card-invoice { color: var(--accent-ink); font-size: 13px; font-weight: 700; }
+.stack-card-date { color: var(--faint); font-size: 10.5px; }
+.stack-card-name {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.005em;
+  line-height: 1.22;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stack-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; }
+.stack-card-tag {
+  max-width: 60%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+.stack-card-tag.is-empty { background: var(--subtle); border: 1px solid var(--border); color: var(--faint); }
+.stack-card-open {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+@keyframes stack-settle {
+  from { opacity: 0; transform: translateY(14px) rotate(0deg); }
+}
+
+/* Stats --------------------------------------------------------------- */
+.stack-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stack-stat {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-areas: "icon value" "icon label";
+  align-items: center;
+  column-gap: 10px;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.stack-stat-icon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.stack-stat-value {
+  grid-area: value;
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.stack-stat-label {
+  grid-area: label;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+/* Tag stacks ----------------------------------------------------------- */
+.stack-tag-strip {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.stack-tag-strip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.stack-tag-strip-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.stack-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: border-color 0.14s, background 0.14s;
+}
+.stack-tag-chip:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-ink); }
+.stack-tag-chip b { color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+.stack-tag-dot { width: 8px; height: 8px; border-radius: 3px; flex: 0 0 auto; }
+.stack-tag-name { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Stack grid ----------------------------------------------------------- */
+.stack-grid {
+  padding: 15px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--surface);
+}
+.stack-grid-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.stack-grid-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.stack-grid-head .btn { height: 30px; font-size: 12.5px; }
+.stack-grid-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 11px; }
+.stack-tile {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 13px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--surface), var(--sunken));
+  color: inherit;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.stack-tile:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px -12px rgba(22, 41, 88, 0.28);
+}
+/* Stacked-paper edges, so each tile reads as a physical stack. */
+.stack-tile-edges {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  top: -4px;
+  height: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+  background: var(--subtle);
+}
+.stack-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.stack-tile-kind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.stack-tile-head b { color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+.stack-tile-invoice { color: var(--ink); font-size: 13px; font-weight: 700; }
+.stack-tile-names {
+  min-height: 32px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.stack-tile-foot { display: flex; align-items: center; gap: 6px; color: var(--faint); font-family: var(--mono); font-size: 10px; }
+.stack-tile-arrow { margin-left: auto; color: var(--accent); opacity: 0; transition: opacity 0.15s; }
+.stack-tile:hover .stack-tile-arrow { opacity: 1; }
+.stack-grid-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+.stack-grid-more:hover { background: #dce8ff; }
+
+/* Responsive ----------------------------------------------------------- */
+@media (max-width: 899px) {
+  .stack-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 24px 20px 26px; }
+  .stack-hero h2 { max-width: 20ch; font-size: clamp(25px, 7vw, 33px); }
+  .stack-hero-visual { min-height: 236px; }
+  .stack-card { width: min(250px, 82%); left: calc(2% + var(--i) * 18px); top: calc(18px + var(--i) * 29px); }
+}
+@media (max-width: 620px) {
+  .stack-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stack-tag-strip { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .stack-grid-list { grid-template-columns: minmax(0, 1fr); }
+  .stack-actions .btn { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stack-card { animation: none; }
+  .stack-tile, .stack-tag-chip { transition: none; }
+  .stack-tile:hover { transform: none; }
+}

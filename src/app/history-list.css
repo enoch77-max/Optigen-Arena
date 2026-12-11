@@ -28,6 +28,44 @@
 .hist-meta { display: contents; }
 .hist-head > :not(.hist-meta), .hist-head .hist-meta > * { color: inherit; font-size: inherit; font-weight: inherit; }
 
+/* Section dividers stay as compact one-line strips; details live in each record row. */
+.hist-generation-heading, .hist-tag-heading, .hist-tag-batch-heading { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); scroll-margin-top: 72px; }
+.hist-head + .hist-generation-heading, .hist-head + .hist-tag-heading { border-top: 0; }
+.hist-generation-heading { background: #f3f6fb; }
+.hist-tag-heading { background: #fbfcfe; }
+.hist-tag-heading.is-sticky { position: sticky; top: 56px; z-index: 15; box-shadow: 0 2px 6px -4px rgba(16, 24, 40, 0.25); }
+.hist-tag-batch-heading { background: #f7f9fc; }
+.hist-generation-heading:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hist-generation-heading-cell, .hist-tag-heading > div, .hist-tag-batch-heading > div {
+  display: flex; align-items: center; gap: 8px; min-height: 28px;
+  padding: 3px 12px 3px 4px; color: var(--muted); font-size: 11px; white-space: nowrap;
+}
+.hist-tag-heading > div { padding-left: 4px; }
+.hist-group-check { display: grid; place-items: center; width: 28px; height: 24px; flex: 0 0 28px; cursor: pointer; }
+.hist-group-check .bulk-checkbox { width: 14px; height: 14px; }
+.hist-generation-identity { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.hist-generation-title { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); font-size: 11px; }
+.hist-generation-title strong { font-weight: 650; }
+.hist-generation-title .num { color: var(--muted); font-size: 10.5px; }
+.hist-generation-meta { display: flex; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hist-generation-count, .hist-tag-batch-count { margin-left: auto; flex: 0 0 auto; color: var(--muted); font-size: 10.5px; }
+.hist-generation-count b, .hist-tag-batch-count b { font-weight: 650; }
+.hist-tag-heading svg { flex: 0 0 auto; }
+.hist-tag-labels { display: flex; flex-wrap: nowrap; gap: 5px; min-width: 0; overflow: hidden; }
+.hist-group-tag { padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+.hist-tag-count { margin-left: auto; flex: 0 0 auto; font-size: 10.5px; }
+.hist-tag-batch-heading > div { padding-left: 4px; }
+.hist-tag-batch-name { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--ink-2); font-size: 11px; }
+.hist-tag-batch-name strong { font-weight: 650; }
+.hist-tag-batch-name .num { color: var(--muted); font-size: 10.5px; }
+.hist-tag-batch-meta { display: flex; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 10.5px; }
+/* The active tag is already named in the section header, so record rows stay clean. */
+.hist-row.is-grouped .history-note-preview { max-width: 190px; }
+@media (min-width: 1140px) {
+  .hist-row.is-grouped .history-note-preview { max-width: 260px; }
+  .hist-row.is-grouped .hist-name-line .tag-capsules { max-width: 100%; }
+}
+
 .hist-row {
   position: relative;
   min-height: 54px;
@@ -112,6 +150,12 @@
 
 /* Date and remark columns */
 .hist-date { color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.hist-date-btn {
+  padding: 2px 6px; margin: -2px -6px; border: 0; border-radius: 6px; background: none;
+  color: inherit; font: inherit; font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; gap: 4px; transition: background 0.12s, color 0.12s;
+}
+.hist-date-btn:hover:not(:disabled), .hist-date-btn:focus-visible { background: var(--accent-soft); color: var(--accent-ink); }
 .hist-remark { min-width: 0; color: var(--ink-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Compact status icons retain their full accessible labels and pressed states. */
@@ -203,6 +247,16 @@
 /* ----- Phone (≤ 799px): fixed left checkbox rail + aligned 3-line card ----- */
 @media (max-width: 799px) {
   .hist-head { display: none; }
+  .hist-tag-heading.is-sticky { top: 52px; }
+  .hist-generation-heading-cell, .hist-tag-heading > div, .hist-tag-batch-heading > div { min-height: 26px; gap: 5px; padding: 3px 11px 3px 7px; }
+  .hist-group-check { width: 24px; flex-basis: 24px; }
+  .hist-generation-identity, .hist-tag-batch-name { gap: 5px; }
+  .hist-generation-title, .hist-tag-batch-name { font-size: 10.5px; }
+  .hist-generation-meta, .hist-tag-batch-meta { display: none; }
+  .hist-generation-count, .hist-tag-batch-count, .hist-tag-count { font-size: 10px; }
+  .hist-tag-labels { flex-wrap: wrap; white-space: normal; }
+  .history-head .search-meta { flex-wrap: wrap; }
+  .history-head .result-count { white-space: normal; }
   .hist-row {
     position: relative;
     display: flex;
@@ -271,5 +325,5 @@
   .hist-more-btn { min-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hist-row, .hist-name, .hist-name-tools, .tag-edit-control, .copy-btn { transition: none; }
+  .hist-row, .hist-name, .hist-name-tools, .hist-date-btn, .tag-edit-control, .copy-btn { transition: none; }
 }

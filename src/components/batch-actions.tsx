@@ -2,9 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Archive, ArchiveRestore, Banknote, Check, CheckCheck, Copy, FileDown, ListChecks, LoaderCircle, MoreHorizontal, Sparkles, Tag, Trash2, Users, X } from "lucide-react";
+import { Archive, ArchiveRestore, Banknote, CalendarDays, Check, CheckCheck, Copy, FileDown, ListChecks, LoaderCircle, MoreHorizontal, Sparkles, Tag, Trash2, Users, X } from "lucide-react";
 import type { CopySelection } from "../lib/batch-management";
-import { batchLabel, type BatchGroup } from "../lib/batch-groups";
+import type { WithinBatchOrder } from "../lib/history-groups";
 import "./batch-actions.css";
 
 export type HistoryView = "all" | "batch" | "archive";
@@ -18,18 +18,18 @@ type Props = {
   saving: boolean;
   canChange: boolean;
   copied: string | null;
-  /** Optional History view filter ("All records" / "Batches" / "Archive"). Filtering never selects rows. */
+  /** All records and Record stack show the same invoices; only their arrangement changes. */
   view?: HistoryView;
   onViewChange?: (view: HistoryView) => void;
-  batches?: BatchGroup[];
+  batchCount?: number;
   archivedCount?: number;
   /** How many of the selected invoices currently show AI used (Done counts as used). */
   aiSelectedCount?: number;
   /** How many of the selected invoices are currently Done / Paid. */
   doneSelectedCount?: number;
   paidSelectedCount?: number;
-  selectedBatchId?: string | null;
-  onBatchChange?: (id: string) => void;
+  withinBatchOrder?: WithinBatchOrder;
+  onBatchOrderChange?: (order: WithinBatchOrder) => void;
   canSaveBatch?: boolean;
   onCreateBatch?: () => void;
   onScope: (checked: boolean) => void;
@@ -37,6 +37,7 @@ type Props = {
   onCopy: (kind: CopySelection) => void;
   onStatus: (patch: { done?: boolean; paid?: boolean; aiGenerated?: boolean }) => void;
   onTags: () => void;
+  onEditDate?: () => void;
   onArchive: () => void;
   onExport: () => void;
   onDelete: () => void;
@@ -45,8 +46,9 @@ type Props = {
 /** A compact, icon-first toolbar for actions on explicitly selected records. */
 export function BatchActions({
   scopeLabel, scopeCount, scopeSelected, selectedCount, saving, canChange, copied,
-  view, onViewChange, batches = [], archivedCount = 0, aiSelectedCount = 0, doneSelectedCount = 0, paidSelectedCount = 0, selectedBatchId = null, onBatchChange,
-  canSaveBatch = false, onCreateBatch, onScope, onClear, onCopy, onStatus, onTags, onArchive, onExport, onDelete,
+  view, onViewChange, batchCount = 0, archivedCount = 0, aiSelectedCount = 0, doneSelectedCount = 0, paidSelectedCount = 0,
+  withinBatchOrder = "generation", onBatchOrderChange,
+  canSaveBatch = false, onCreateBatch, onScope, onClear, onCopy, onStatus, onTags, onEditDate, onArchive, onExport, onDelete,
 }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -98,17 +100,17 @@ export function BatchActions({
     <section className={`bulk-panel ${idle ? "" : "has-selection"}`} aria-label="Selection and batch actions">
       <div className="bulk-panel-top">
         {view && onViewChange && (
-          <div className="seg bulk-mode" role="group" aria-label="History view">
-            <button type="button" aria-pressed={view === "all"} title="Show every saved invoice" onClick={() => onViewChange("all")}>
+          <div className="seg bulk-mode" role="group" aria-label="Records view">
+            <button type="button" aria-pressed={view === "all"} title="Show every saved record" onClick={() => onViewChange("all")}>
               <ListChecks size={13} />
               <span>All records</span>
             </button>
-            <button type="button" aria-pressed={view === "batch"} title="Filter to a saved batch" onClick={() => onViewChange("batch")}>
+            <button type="button" aria-pressed={view === "batch"} title={`Open the Record Stack landing page · ${batchCount} generation groups, including singles`} onClick={() => onViewChange("batch")}>
               <Users size={13} />
-              <span>Batches</span>
-              <span className="bulk-mode-count">{batches.length}</span>
+              <span>Record stack</span>
+              <span className="bulk-mode-count">{batchCount}</span>
             </button>
-            <button type="button" className="bulk-mode-archive" aria-pressed={view === "archive"} title="Find and restore archived invoices" onClick={() => onViewChange("archive")}>
+            <button type="button" className="bulk-mode-archive" aria-pressed={view === "archive"} title="Find and restore archived records" onClick={() => onViewChange("archive")}>
               <Archive size={13} />
               <span>Archive</span>
               <span className="bulk-mode-count">{archivedCount}</span>
@@ -122,15 +124,17 @@ export function BatchActions({
           <span>{scopeLabel} <span className="bulk-scope-count">({scopeCount})</span></span>
         </label>
       </div>
-      {view === "batch" && onBatchChange && batches.length > 0 && <div className="bulk-batch-picker">
-        <label htmlFor={`${menuId}-batches`}>Saved batch</label>
-        <select id={`${menuId}-batches`} aria-label="Choose saved batch" value={selectedBatchId ?? ""} onChange={(event) => onBatchChange(event.target.value)}>
-          {!selectedBatchId && <option value="" disabled>Choose a saved batch</option>}
-          {batches.map((batch, index) => <option key={batch.id} value={batch.id}>{index === 0 ? "Latest · " : ""}{batchLabel(batch)}</option>)}
-        </select>
-        <span className="bulk-batch-total">{batches.length} {batches.length === 1 ? "batch" : "batches"}</span>
+      {view === "batch" && onBatchOrderChange && <div className="bulk-batch-layout">
+        <p>All generations, newest first. Singles stay separate.</p>
+        <label>Group records
+          <select aria-label="Group records" value={withinBatchOrder}
+            onChange={(event) => onBatchOrderChange(event.target.value as WithinBatchOrder)}>
+            <option value="generation">Generation order</option>
+            <option value="tags">Group globally by tag</option>
+          </select>
+        </label>
+        {withinBatchOrder === "tags" && <p className="bulk-tag-help">Tags are the primary sections across all generations. A multi-tag invoice appears in every matching tag section, but counts and selections include it once.</p>}
       </div>}
-      {view === "batch" && batches.length === 0 && <p className="bulk-mode-note">No saved batches yet. Generate names in Batch, or select older records in All records and save them as a batch.</p>}
       {selectedCount > 0 && <div className="bulk-panel-bottom" role="toolbar" aria-label="Actions for selected invoices" onKeyDown={navigateToolbar}>
         <div className="bulk-summary" aria-live="polite">
           <span className="bulk-summary-count"><strong>{selectedCount}</strong> selected</span>
@@ -188,6 +192,7 @@ export function BatchActions({
             </button>
             {open && <div className="bulk-menu" id={menuId} role="group" aria-label="More batch actions">
               {canSaveBatch && onCreateBatch && <button type="button" disabled={!ready} onClick={() => action(onCreateBatch)}><Users size={14} /> Save as batch</button>}
+              {onEditDate && <button type="button" disabled={!ready} onClick={() => action(onEditDate)}><CalendarDays size={14} /> Edit prompt date…</button>}
               <button type="button" className="bulk-menu-copy-names" onClick={() => action(() => onCopy("names"))}><Users size={14} /> Copy names</button>
               <button type="button" onClick={() => action(() => onCopy("both"))}><Copy size={14} /> Copy both prompts</button>
               <button type="button" onClick={() => action(onExport)}><FileDown size={14} /> Export selected CSV</button>

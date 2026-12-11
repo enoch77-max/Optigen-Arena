@@ -7,6 +7,10 @@ export type WorkspaceStore = {
   /** Optional row-level fast path. False means this legacy snapshot needs a normal CAS save. */
   patchRecords?: (key: string, patches: import("../lib/record-activity").RecordUpdate[], timestamp: number) => Promise<false | import("../lib/record-activity").RecordReceipt>;
   patchTags?: (key: string, updates: import("../lib/tags").TagUpdate[], create: string[]) => Promise<false | import("../lib/tags").TagReceipt>;
+  /** Header-only draft patch. Large imports can be chunked by stores that explicitly receive them. */
+  patchDrafts?: (key: string, patch: Partial<import("../lib/local-store").WorkspaceDrafts>) => Promise<false | import("../lib/drafts").DraftReceipt>;
+  /** Row-level generation with an idempotent, lightweight receipt. False selects the CAS fallback. */
+  generateRecords?: (key: string, request: import("../lib/generation").GenerationRequest) => Promise<false | import("../lib/generation").GenerationStoreResult>;
   peek: (key: string) => Promise<number | null>;
   read: (key: string) => Promise<SavedWorkspace | null>;
   insert: (key: string, data: WorkspaceData) => Promise<boolean>;

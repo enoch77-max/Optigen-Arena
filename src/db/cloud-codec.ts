@@ -2,13 +2,21 @@ import { normalizeWorkspace, type WorkspaceData } from "../lib/local-store";
 
 export const ROW_FORMAT = "entries-v1";
 
-type Manifest = {
+export type WorkspaceManifest = {
   format: typeof ROW_FORMAT;
   settings: WorkspaceData["settings"];
   historyOrder: number[];
   queueOrder: number[];
   drafts?: Omit<NonNullable<WorkspaceData["drafts"]>, "importText"> & { chunks: number };
 };
+
+type Manifest = WorkspaceManifest;
+
+/** Null means a legacy whole-workspace JSON snapshot, which must use the normal CAS migration. */
+export function parseWorkspaceManifest(header: string): WorkspaceManifest | null {
+  const parsed = JSON.parse(header) as { format?: string };
+  return parsed.format === ROW_FORMAT ? parsed as WorkspaceManifest : null;
+}
 
 export function splitWorkspace(data: WorkspaceData) {
   const entries = new Map<string, string>();
