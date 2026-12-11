@@ -1,8 +1,8 @@
-# Project Log: Prompt Gen (Automated Prompt Generation App)
+# Project Log: Optigen (Automated Prompt Generation App)
 
-- **Repository**: [https://github.com/enoch77-max/prompt-gen](https://github.com/enoch77-max/prompt-gen)
+- **Public Arena Repository**: [https://github.com/enoch77-max/Optigen-Arena](https://github.com/enoch77-max/Optigen-Arena) (Public, branch `main`)
+- **Private Production Repository**: [https://github.com/enoch77-max/Optigen](https://github.com/enoch77-max/Optigen) (Private, branch `main`, Cloudflare Workers + D1)
 - **Local Directory**: `D:\Websites\Website designs\Tools\automated-prompt-generation-app`
-- **Visibility**: Public
 - **Production Branch**: `main`
 - **Stack**: Next.js 16, React 19, Tailwind CSS 4, Drizzle ORM, Cloudflare Pages (D1 database), Vite 7 Preview, PWA (Offline Support)
 
@@ -14,6 +14,14 @@ Prompt Gen is an automated single and batch optical prompt generation platform d
 ---
 
 ## Update & Commit History
+
+### [b852777] — 2026-12-11 13:49:00 (+03:00)
+- **Target**: `Optigen-Arena` (renamed from `prompt-gen`) & `Optigen` (Private Cloudflare Repo)
+- **Author**: `enoch77-max`
+- **Type**: Repository Rename & Private Production Sync
+- **Summary**:
+  - Renamed public repository `enoch77-max/prompt-gen` to `enoch77-max/Optigen-Arena` and updated local remote.
+  - Synced all Optigen UI, Records/Record Stack landing view, and date-editing updates to the private production repository (`enoch77-max/Optigen`, commit `b852777`) while preserving Cloudflare Workers config (`wrangler.json`, `worker.ts`, `next.config.ts` `WORKERS_CI=1`, `package.json` `next build`).
 
 ### [8d33de2] — 2026-12-11 13:35:44 (+03:00)
 - **Archive Source**: `optigen.zip`
